@@ -34,6 +34,7 @@ const app = {
   syncing: false,
   genres: { movie: [], tv: [] },
   genreName: {},
+  index: new Map(), // key -> item，任何渲染过的卡片都登记在这里，方便按钮反查
   feed: { loading: false, exhausted: false, cards: [], done: new Set(), observer: null },
   search: {
     mode: "discover",
@@ -141,6 +142,7 @@ async function refreshFeed(initial = false) {
       cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
     );
     app.feed.cards.push(...cards);
+    cards.forEach((c) => remember(c.item));
     app.feed.exhausted = false;
     qs("#feedEmpty").hidden = true;
     sentinel.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>正在找下一批…</span>';
@@ -265,10 +267,17 @@ function renderLibrary() {
   }
   empty.hidden = true;
   grid.innerHTML = list
-    .map((entry) =>
-      gridCardHtml(toItem(entry), { entry, genreName: app.genreName }),
-    )
+    .map((entry) => {
+      const item = remember(toItem(entry));
+      return gridCardHtml(item, { entry, genreName: app.genreName });
+    })
     .join("");
+}
+
+/** 登记卡片数据，供「已看 / 想看」按钮按 key 反查 */
+function remember(item) {
+  if (item?.key) app.index.set(item.key, item);
+  return item;
 }
 
 /** store 条目 → 卡片需要的 item 形状 */
@@ -349,9 +358,7 @@ async function runSearch({ reset = false, more = false } = {}) {
         : "没有找到，换个关键词或放宽筛选试试。";
     }
 
-    grid.innerHTML = s.items
-      .map((item) => gridCardHtml(item, { entry: store.get(item.key), genreName: app.genreName }))
-      .join("");
+    renderSearchGrid();
 
     const moreBtn = qs("#moreBtn");
     if (moreBtn) moreBtn.hidden = s.page >= s.totalPages;
@@ -368,6 +375,7 @@ async function runSearch({ reset = false, more = false } = {}) {
 function renderSearchGrid() {
   const grid = qs("#searchGrid");
   if (!grid) return;
+  app.search.items.forEach(remember);
   grid.innerHTML = app.search.items
     .map((item) => gridCardHtml(item, { entry: store.get(item.key), genreName: app.genreName }))
     .join("");
@@ -503,6 +511,7 @@ async function openPerson(personId) {
   try {
     const [person, credits] = await Promise.all([tmdb.person(personId), tmdb.personCredits(personId)]);
     head.innerHTML = personHeadHtml(person, credits.length);
+    credits.forEach(remember);
     grid.innerHTML = credits
       .map((item) => gridCardHtml(item, { entry: store.get(item.key), genreName: app.genreName }))
       .join("");
@@ -828,13 +837,28 @@ function bindEvents() {
     const mini = event.target.closest(".card .mini-btn");
     if (mini) {
       const host = mini.closest(".card");
-      const key = host.dataset.key;
+      const key = host?.dataset.key;
+      if (!key) return;
       const entry = store.get(key);
-      const item = entry ? toItem(entry) : null;
-      if (!item) return;
+      const base = app.index.get(key) || (entry ? toItem(entry) : null);
+      if (!base) return;
+
       const status = mini.dataset.act === "wish" ? "wish" : "watched";
+      const item = { ...base, key, features: entry?.features || base.features || null };
       const result = store.toggle(item, status);
-      toast(result ? (status === "wish" ? "已加入想看" : "已标记看过") : "已移除", result ? "ok" : "info");
+      toast(
+        result ? (status === "wish" ? "已加入想看" : "已标记看过") : "已从片库移除",
+        result ? "ok" : "info",
+      );
+
+      // 列表页标记的条目还没有演员/关键词，后台补一次，推荐才准
+      if (result && status === "watched" && !result.features) {
+        tmdb
+          .details(item.type, item.id)
+          .then((d) => store.attachFeatures(key, featuresOf(d)))
+          .catch(() => {});
+      }
+
       if (app.view === "library") renderLibrary();
       else if (app.view === "search") renderSearchGrid();
       return;

@@ -266,6 +266,15 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .mini-btn:hover { border-color: var(--gold); color: var(--gold); }
 .mini-btn[data-on="1"] { background: var(--green); color: #06240f; border-color: transparent; }
 
+/* 触屏没有 hover：操作按钮常驻，否则手机上根本点不到 */
+@media (hover: none) {
+  .card__actions {
+    opacity: 1;
+    transform: none;
+    background: linear-gradient(180deg, transparent, rgba(9, 11, 16, 0.9) 60%);
+  }
+}
+
 /* ---------- 状态 / 空态 / 统计 ---------- */
 .status { color: var(--muted); font-size: 13.5px; min-height: 20px; margin: 10px 0 0; }
 .status--err { color: var(--danger); }

@@ -222,7 +222,7 @@ function observeSentinel() {
     (entries) => {
       if (entries.some((e) => e.isIntersecting) && app.view === "feed") refreshFeed(false);
     },
-    { root: scroller, rootMargin: "300px" },
+    { root: scroller, rootMargin: "1500px" },
   );
   app.feed.observer.observe(sentinel);
 }

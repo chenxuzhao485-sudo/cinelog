@@ -320,6 +320,29 @@ function httpsGet(ip, hostname, pathWithQuery, headers) {
   });
 }
 
+/* TMDB 响应缓存：同一实例内命中直接返回，省掉一次上游往返 */
+const TMDB_CACHE_TTL = 10 * 60 * 1000;
+const TMDB_CACHE_MAX = 240;
+const tmdbCache = new Map();
+
+function cacheGet(key) {
+  const hit = tmdbCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.t > TMDB_CACHE_TTL) {
+    tmdbCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+function cacheSet(key, entry) {
+  if (tmdbCache.size >= TMDB_CACHE_MAX) {
+    const oldest = tmdbCache.keys().next().value;
+    if (oldest !== undefined) tmdbCache.delete(oldest);
+  }
+  tmdbCache.set(key, { ...entry, t: Date.now() });
+}
+
 async function proxyTmdb(restPath, query) {
   const key = String(process.env.TMDB_KEY || "").trim();
   if (!key) return fail(500, "服务端还没配置 TMDB Key（环境变量 TMDB_KEY）");
@@ -334,6 +357,15 @@ async function proxyTmdb(restPath, query) {
     params.set("api_key", key);
   }
   const qs = params.toString();
+  const cacheKey = `${restPath}?${qs}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) {
+    return {
+      statusCode: cached.status,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=120" },
+      body: cached.body,
+    };
+  }
 
   // api.themoviedb.org 的域名在大陆被污染，备用域名 api.tmdb.org 可直连
   let upstream = null;
@@ -356,6 +388,10 @@ async function proxyTmdb(restPath, query) {
     } catch (err) {
       return fail(502, `转发失败：${err.message}`);
     }
+  }
+
+  if (upstream.status === 200 && text.length < 400000) {
+    cacheSet(cacheKey, { status: upstream.status, body: text });
   }
 
   return {

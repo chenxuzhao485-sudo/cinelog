@@ -5,6 +5,11 @@
  *   2. 粗筛（只有类型）→ 精算（拉详情，算关键词/演员/导演）
  *   3. 多样化挑选，产出可直接渲染的卡片
  *   4. 记住"已经刷过的"，保证不重复
+ *
+ * 性能要点：
+ *   - 候选池的多次请求全部并发（原来是一个个 await，一批要十几秒）
+ *   - 详情也并发拉，并发数由 Tmdb 的信号量（5）兜住
+ *   - 只对粗筛后的前 N 个拉详情，够一批用就行
  */
 
 import { buildTaste, dedupe, diverseSelect, explain, fullScore, lightScore, topGenres } from "./reco.js";
@@ -46,25 +51,28 @@ export class FeedEngine {
       const coarse = candidates
         .map((item) => ({ item, ...lightScore(item, taste) }))
         .sort((a, b) => b.score - a.score)
-        .slice(0, Math.max(24, limit * 3));
+        .slice(0, Math.max(12, limit * 2));
 
-      // 精算：拉详情，补上关键词 / 演员 / 导演
-      const refined = [];
-      for (const entry of coarse) {
-        const details = await this.safe(() => this.detailsOf(entry.item.type, entry.item.id), null);
-        if (!details) continue;
-        const features = featuresOf(details);
-        const scored = fullScore(features, { ...entry.item, ...details }, taste);
-        const reasons = explain(features, taste, names, 3);
-        refined.push({
-          item: { ...entry.item, ...details },
-          details,
-          features,
-          reasons,
-          score: scored.score,
-          similarity: scored.similarity,
-        });
-      }
+      // 精算：并发拉详情，补上关键词 / 演员 / 导演
+      const refined = (
+        await Promise.all(
+          coarse.map(async (entry) => {
+            const details = await this.safe(() => this.detailsOf(entry.item.type, entry.item.id), null);
+            if (!details) return null;
+            const features = featuresOf(details);
+            const scored = fullScore(features, { ...entry.item, ...details }, taste);
+            const reasons = explain(features, taste, names, 3);
+            return {
+              item: { ...entry.item, ...details },
+              details,
+              features,
+              reasons,
+              score: scored.score,
+              similarity: scored.similarity,
+            };
+          }),
+        )
+      ).filter(Boolean);
 
       const picked = diverseSelect(refined, { limit });
       for (const card of picked) this.shown.add(card.item.key);
@@ -83,7 +91,7 @@ export class FeedEngine {
     return details;
   }
 
-  /** 候选池：冷启动走榜单；有口味则「相似推荐 + 类型发现」双管齐下 */
+  /** 候选池：冷启动走榜单；有口味则「相似推荐 + 类型发现」并发拉 */
   async collect(taste) {
     const exclude = new Set(this.shown);
     for (const entry of this.store.all()) exclude.add(entry.key);
@@ -91,40 +99,35 @@ export class FeedEngine {
     const buckets = [];
 
     if (!taste.samples) {
-      const trending = await this.safe(() => this.tmdb.quick("trending"), { items: [] });
-      const topMovie = await this.safe(() => this.tmdb.discover({ type: "movie", sort: "vote_average.desc" }), {
-        items: [],
-      });
-      const topTv = await this.safe(() => this.tmdb.discover({ type: "tv", sort: "vote_average.desc" }), {
-        items: [],
-      });
+      const [trending, topMovie, topTv] = await Promise.all([
+        this.safe(() => this.tmdb.quick("trending"), { items: [] }),
+        this.safe(() => this.tmdb.discover({ type: "movie", sort: "vote_average.desc" }), { items: [] }),
+        this.safe(() => this.tmdb.discover({ type: "tv", sort: "vote_average.desc" }), { items: [] }),
+      ]);
       buckets.push(...trending.items, ...topMovie.items, ...topTv.items);
     } else {
-      // 1) 从看过的片子里随机挑 3 部当种子，拉 TMDB 的相似推荐
+      // 1) 从看过的片子里随机挑 3 部当种子，并发拉「推荐」；第一个种子再补一份「相似」
       const seeds = pickSeeds(this.store.tastingEntries(), 3);
-      for (const [index, seed] of seeds.entries()) {
-        const recs = await this.safe(() => this.tmdb.related(seed.type, seed.id, "recommendations"), { items: [] });
-        buckets.push(...recs.items);
-        if (index === 0) {
-          const sim = await this.safe(() => this.tmdb.related(seed.type, seed.id, "similar"), { items: [] });
-          buckets.push(...sim.items);
-        }
+      const seedTasks = seeds.map((seed) =>
+        this.safe(() => this.tmdb.related(seed.type, seed.id, "recommendations"), { items: [] }),
+      );
+      if (seeds[0]) {
+        seedTasks.push(this.safe(() => this.tmdb.related(seeds[0].type, seeds[0].id, "similar"), { items: [] }));
       }
 
-      // 2) 按口味前 3 的类型做发现，压低热度找小众
+      // 2) 按口味前 3 的类型做发现，压低热度找小众（movie / tv 一起发）
       const top = topGenres(taste, 3);
-      for (const g of top) {
-        const movie = await this.safe(
-          () => this.tmdb.discover({ type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 }),
-          { items: [] },
-        );
-        buckets.push(...movie.items);
-        const tv = await this.safe(
-          () => this.tmdb.discover({ type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 }),
-          { items: [] },
-        );
-        buckets.push(...tv.items);
-      }
+      const discoverTasks = top.flatMap((g) => [
+        this.safe(() => this.tmdb.discover({ type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 }), {
+          items: [],
+        }),
+        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 }), {
+          items: [],
+        }),
+      ]);
+
+      const results = await Promise.all([...seedTasks, ...discoverTasks]);
+      for (const res of results) buckets.push(...res.items);
     }
 
     return dedupe(

@@ -112,6 +112,78 @@ export async function push(state) {
   return json.state || null;
 }
 
+/* ---------------------------- TMDB 本地缓存 ----------------------------
+ * 海报墙这种场景，同一个接口短时间内会被反复请求（换一批、来回切页）。
+ * 这里做两层：内存 LRU（本页有效）+ localStorage（跨刷新，6 小时）。
+ * -------------------------------------------------------------------- */
+
+const TMDB_TTL = 6 * 60 * 60 * 1000;
+const TMDB_MAX = 180;
+const TMDB_LS = "cinelog.tmdb.v1";
+
+const memCache = new Map();
+const inflight = new Map();
+
+function readDisk() {
+  try {
+    const raw = localStorage.getItem(TMDB_LS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+let diskCache = readDisk();
+let diskTimer = 0;
+
+function flushDisk() {
+  if (diskTimer) return;
+  diskTimer = setTimeout(() => {
+    diskTimer = 0;
+    try {
+      localStorage.setItem(TMDB_LS, JSON.stringify(diskCache));
+    } catch {
+      // 超出配额就丢掉一半最旧的
+      const keys = Object.keys(diskCache);
+      for (const key of keys.slice(0, Math.ceil(keys.length / 2))) delete diskCache[key];
+      try {
+        localStorage.setItem(TMDB_LS, JSON.stringify(diskCache));
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 800);
+}
+
+function cacheGet(key) {
+  const now = Date.now();
+  const mem = memCache.get(key);
+  if (mem && now - mem.t < TMDB_TTL) return mem.v;
+  const disk = diskCache[key];
+  if (disk && now - disk.t < TMDB_TTL) {
+    memCache.set(key, disk);
+    return disk.v;
+  }
+  if (disk) delete diskCache[key];
+  return null;
+}
+
+function cacheSet(key, value) {
+  const entry = { t: Date.now(), v: value };
+  memCache.set(key, entry);
+  if (memCache.size > TMDB_MAX) memCache.delete(memCache.keys().next().value);
+
+  diskCache[key] = entry;
+  const keys = Object.keys(diskCache);
+  if (keys.length > TMDB_MAX) {
+    for (const k of keys.slice(0, keys.length - TMDB_MAX)) delete diskCache[k];
+  }
+  flushDisk();
+}
+
+/** TMDB 转发（path 形如 /movie/603）—— 返回 TMDB 原始 JSON */
 /** TMDB 转发（path 形如 /movie/603）—— 返回 TMDB 原始 JSON */
 export async function tmdb(path, params = {}) {
   const token = getToken();
@@ -121,27 +193,43 @@ export async function tmdb(path, params = {}) {
     query[k] = Array.isArray(v) ? v.join(",") : v;
   }
 
-  let res;
-  try {
-    res = await fetch(API_BASE, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "tmdb", token, path: `/3${path}`, query }),
-    });
-  } catch (err) {
-    throw new ApiError(`连不上服务器：${err.message}`, { status: 0 });
-  }
+  const cacheKey = `/3${path}?${JSON.stringify(query)}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+  if (inflight.has(cacheKey)) return inflight.get(cacheKey);
 
-  const text = await res.text();
-  let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    throw new ApiError("接口返回了无法解析的内容（可能被网关拦截成 HTML）。", { status: res.status });
-  }
+  const task = (async () => {
+    let res;
+    try {
+      res = await fetch(API_BASE, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "tmdb", token, path: `/3${path}`, query }),
+      });
+    } catch (err) {
+      throw new ApiError(`连不上服务器：${err.message}`, { status: 0 });
+    }
 
-  if (!res.ok) {
-    throw new ApiError(data?.status_message || data?.error || `TMDB 返回 HTTP ${res.status}`, { status: res.status });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      throw new ApiError("接口返回了无法解析的内容（可能被网关拦截成 HTML）。", { status: res.status });
+    }
+
+    if (!res.ok) {
+      throw new ApiError(data?.status_message || data?.error || `TMDB 返回 HTTP ${res.status}`, { status: res.status });
+    }
+
+    cacheSet(cacheKey, data);
+    return data;
+  })();
+
+  inflight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inflight.delete(cacheKey);
   }
-  return data;
 }

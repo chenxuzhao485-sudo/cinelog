@@ -16,6 +16,7 @@
  */
 
 const crypto = require("node:crypto");
+const https = require("node:https");
 
 const ENV_ID = process.env.TCB_ENV || process.env.SCF_NAMESPACE || "";
 
@@ -225,7 +226,7 @@ async function proxyTmdb(restPath, query, method) {
   if (!/^\/3\/[A-Za-z0-9._\-/]*$/.test(restPath)) return fail(400, "非法的接口路径");
 
   const params = new URLSearchParams(query || {});
-  let url = `https://api.themoviedb.org${restPath}`;
+  let url = `https://api.tmdb.org${restPath}`;
   const headers = { accept: "application/json" };
 
   if (key.startsWith("eyJ")) {
@@ -238,14 +239,27 @@ async function proxyTmdb(restPath, query, method) {
   const qs = params.toString();
   if (qs) url += `?${qs}`;
 
-  let upstream;
+  // api.themoviedb.org 的 DNS 在大陆被污染，直连会超时。
+  // 先用 DoH 拿真实 IP，再按 IP 连接（SNI/证书仍用真实域名）。
+  let upstream = null;
+  let text = "";
   try {
-    upstream = await fetch(url, { method: method === "HEAD" ? "HEAD" : "GET", headers });
-  } catch (err) {
-    return fail(502, `转发失败：${err.message}`);
+    upstream = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(9000) });
+    text = await upstream.text();
+  } catch {
+    try {
+      const ip = await resolveTmdbIp();
+      const res = await httpsGet(ip, "api.themoviedb.org", `${restPath}?${qs}`, {
+        accept: "application/json",
+        ...(headers.authorization ? { authorization: headers.authorization } : {}),
+      });
+      upstream = { status: res.status, headers: new Headers(res.headers) };
+      text = res.body;
+    } catch (err) {
+      return fail(502, `转发失败：${err.message}`);
+    }
   }
 
-  const text = await upstream.text();
   return {
     statusCode: upstream.status,
     headers: {
@@ -254,6 +268,45 @@ async function proxyTmdb(restPath, query, method) {
     },
     body: text,
   };
+}
+
+let tmdbIp = "";
+
+async function resolveTmdbIp() {
+  if (tmdbIp) return tmdbIp;
+  const res = await fetch("https://doh.pub/dns-query?name=api.themoviedb.org&type=A", {
+    headers: { accept: "application/dns-json" },
+    signal: AbortSignal.timeout(6000),
+  });
+  const json = await res.json();
+  const ip = (json.Answer || []).filter((a) => a.type === 1).map((a) => a.data).find(Boolean);
+  if (!ip) throw new Error("解析 api.themoviedb.org 失败");
+  tmdbIp = ip;
+  return ip;
+}
+
+function httpsGet(ip, hostname, pathWithQuery, headers) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        host: ip,
+        port: 443,
+        path: pathWithQuery,
+        method: "GET",
+        servername: hostname,
+        headers: { host: hostname, "user-agent": "cinelog-api", ...headers },
+        timeout: 12000,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("请求超时")));
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 /* ============================ 业务动作 ============================ */
@@ -337,37 +390,6 @@ exports.main = async (event) => {
     switch (body.action) {
       case "ping":
         return health();
-      case "net": {
-        const t0 = Date.now();
-        try {
-          const res = await fetch("https://api.github.com/zen", { headers: { "user-agent": "cinelog-api" } });
-          const text = await res.text();
-          return send(200, { ok: true, status: res.status, ms: Date.now() - t0, sample: text.slice(0, 60) });
-        } catch (err) {
-          return send(200, { ok: false, ms: Date.now() - t0, error: String(err?.message || err) });
-        }
-      }
-
-      case "env": {
-        let ctxKeys = [];
-        let ctxHasSecret = false;
-        try {
-          const cfg = JSON.parse(process.env.TCB_CONTEXT_CNFG || "{}");
-          ctxKeys = Object.keys(cfg);
-          ctxHasSecret = Boolean(cfg.secretId || cfg.tmpSecret);
-        } catch {
-          ctxKeys = ["parse-failed"];
-        }
-        return send(200, {
-          ok: true,
-          hasSecretId: Boolean(process.env.TENCENTCLOUD_SECRETID),
-          hasSessionToken: Boolean(process.env.TENCENTCLOUD_SESSIONTOKEN),
-          hasCloudbaseApiKey: Boolean(process.env.CLOUDBASE_APIKEY),
-          ctxKeys,
-          ctxHasSecret,
-          envKeys: Object.keys(process.env).filter((k) => /SECRET|TOKEN|NAMESPACE|TCB|COS|STORAGE|APIKEY/i.test(k)).sort(),
-        });
-      }
       case "login":
         return await handleLogin(body);
       case "pull":
@@ -375,6 +397,7 @@ exports.main = async (event) => {
       case "push":
         return await handlePush(body, token);
       case "tmdb":
+        if (!verifyToken(token)) return fail(401, "登录已过期，请重新登录");
         return await proxyTmdb(String(body.path || "/3/configuration"), body.query || {}, "GET");
       default:
         return fail(400, "未知的 action");

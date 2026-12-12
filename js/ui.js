@@ -45,11 +45,11 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
   return `
 <article class="feed-card" data-key="${escapeHtml(item.key)}" data-act="detail">
   <div class="feed-card__bg">
-    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}" alt="" loading="lazy" />` : ""}
+    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}" alt="" decoding="async" />` : ""}
   </div>
   <div class="feed-card__inner">
     <div class="feed-card__poster">
-      ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" loading="lazy" onerror="this.style.opacity=0" />` : ""}
+      ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" decoding="async" onerror="this.style.opacity=0" />` : ""}
     </div>
     <div class="feed-card__info">
       <div class="feed-card__kicker">${escapeHtml(kicker)}</div>

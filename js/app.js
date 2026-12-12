@@ -129,7 +129,7 @@ async function refreshFeed(initial = false) {
     if (!cards.length) {
       app.feed.exhausted = true;
       if (!app.feed.cards.length) {
-        showFeedEmpty();
+        showFeedEmpty(engine.lastError || "");
       } else {
         sentinel.innerHTML = "<span>暂时没有更多了，点「换一批」再试</span>";
       }
@@ -169,13 +169,25 @@ function updateFeedHint() {
   }
 }
 
-function showFeedEmpty() {
+function showFeedEmpty(detail = "") {
   const empty = qs("#feedEmpty");
   const track = qs("#feedTrack");
   if (track) track.innerHTML = "";
   if (empty) empty.hidden = false;
+
+  const msg = qs(".feed-empty__msg");
+  if (msg) {
+    if (!tmdb.configured) {
+      msg.textContent = "还没有配置数据源。点下面的「去设置」填 TMDB Key 和接口地址。";
+    } else if (detail) {
+      msg.textContent = `推荐加载失败：${detail}`;
+    } else {
+      msg.textContent = "暂时没有可推荐的内容。点「重试」或「换一批」再试一次。";
+    }
+  }
+
   const hint = qs("#feedHint");
-  if (hint) hint.textContent = tmdb.configured ? "暂时没有可推荐的片子" : "先配置 TMDB 凭据";
+  if (hint) hint.textContent = tmdb.configured ? "推荐暂时没取到数据" : "先配置 TMDB 凭据";
 }
 
 function observeSentinel() {
@@ -557,8 +569,10 @@ function settingsHtml({ firstRun = false } = {}) {
   <div class="row">
     <button class="btn btn--primary" id="btnTest" type="button">测试连接</button>
     <button class="btn" id="btnSaveSettings" type="button">保存</button>
+    <button class="btn btn--small" id="btnDiagnose" type="button">运行诊断</button>
     <span class="status" id="testStatus" style="margin:0"></span>
   </div>
+  <pre id="diagOut" class="diag" hidden></pre>
 
   <div class="divider"></div>
 
@@ -641,8 +655,42 @@ function wireSettings() {
     await bootData();
   });
 
-  qs("#btnConnectSync", box).addEventListener("click", async () => {
-    const { ghToken } = read();
+  qs("#btnDiagnose", box).addEventListener("click", async () => {
+    const out = qs("#diagOut", box);
+    const { tmdbKey, baseUrl, proxySecret } = read();
+    out.hidden = false;
+    if (!tmdbKey) {
+      out.textContent = "先填 API Key";
+      return;
+    }
+
+    const probe = new Tmdb(tmdbKey, { base: baseUrl || DEFAULT_BASE, secret: proxySecret });
+    const checks = [
+      ["配置 /configuration", () => probe.get("/configuration", {}, { ttl: 0, force: true })],
+      ["分类 /genre/movie/list", () => probe.get("/genre/movie/list", {}, { ttl: 0, force: true })],
+      ["热门 /trending/all/week", () => probe.get("/trending/all/week", {}, { ttl: 0, force: true })],
+      ["电影详情 /movie/603", () => probe.details("movie", 603)],
+      ["剧集详情 /tv/1399", () => probe.details("tv", 1399)],
+      ["搜索 /search/multi", () => probe.search("盗梦空间")],
+    ];
+
+    const lines = [`接口地址：${probe.base}`];
+    out.textContent = lines.join("\n");
+    for (const [name, fn] of checks) {
+      const t0 = performance.now();
+      try {
+        await fn();
+        lines.push(`✓ ${name}   ${Math.round(performance.now() - t0)}ms`);
+      } catch (err) {
+        lines.push(`✗ ${name}\n     ${err.message}`);
+      }
+      out.textContent = lines.join("\n");
+    }
+    lines.push("\n把这段结果截图发我");
+    out.textContent = lines.join("\n");
+  });
+
+  qs("#btnConnectSync", box).addEventListener("click", async () => {    const { ghToken } = read();
     if (!ghToken) return toast("先填 GitHub Token", "err");
     const info = qs("#syncInfo", box);
     info.textContent = "正在连接 GitHub…";
@@ -810,6 +858,7 @@ function bindEvents() {
   for (const tab of qsa(".tab")) tab.addEventListener("click", () => setView(tab.dataset.view));
   qs("#btnSettings").addEventListener("click", () => openSettings());
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
+  qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
   qs("#btnPersonBack").addEventListener("click", () => setView(app.previousView || "feed"));
 

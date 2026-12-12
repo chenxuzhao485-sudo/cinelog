@@ -29,6 +29,7 @@ export class FeedEngine {
   async fill(limit = 6) {
     if (this.busy) return [];
     this.busy = true;
+    this.lastError = "";
     try {
       const taste = buildTaste(this.store.tastingEntries());
       const genreIds = (await this.safe(() => this.tmdb.genres(), null)) || { movie: [], tv: [] };
@@ -141,7 +142,9 @@ export class FeedEngine {
     try {
       return await fn();
     } catch (err) {
-      console.warn("[feed]", err?.message || err);
+      const message = err?.message || String(err);
+      this.lastError = this.lastError || message; // 保留第一个错误，通常是根因
+      console.warn("[feed]", message);
       return fallback;
     }
   }

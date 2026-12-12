@@ -300,9 +300,24 @@ export class Tmdb {
   }
 
   async details(type, id) {
-    const append = "credits,keywords,recommendations,similar,videos,external_ids,aggregate_credits";
-    const data = await this.get(`/${type}/${id}`, { append_to_response: append }, { ttl: 60 * 60 * 1000 });
-    return normalizeDetails(data, type);
+    // aggregate_credits 只有剧集支持；混进电影请求里可能被 TMDB 拒绝，所以按类型分开写
+    const append =
+      type === "tv"
+        ? "credits,keywords,recommendations,similar,videos,external_ids,aggregate_credits"
+        : "credits,keywords,recommendations,similar,videos,external_ids";
+
+    const load = (extra) =>
+      this.get(`/${type}/${id}`, { append_to_response: extra }, { ttl: 60 * 60 * 1000, force: true });
+
+    try {
+      return normalizeDetails(await load(append), type);
+    } catch (err) {
+      // 附加参数被拒时，退化成只取基础信息，至少让详情页和推荐还能用
+      if (err.status === 400 || err.status === 422) {
+        return normalizeDetails(await load("credits,keywords"), type);
+      }
+      throw err;
+    }
   }
 
   async related(type, id, mode = "recommendations", page = 1) {

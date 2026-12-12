@@ -53,8 +53,11 @@
 
     <div class="feed-empty empty" id="feedEmpty" hidden>
       <p class="empty__emoji">🍿</p>
-      <p>还没有数据。先去设置里填 TMDB 凭据，然后就能开始刷了。</p>
-      <button class="btn btn--primary" id="btnOpenSettings2" type="button">去设置</button>
+      <p class="feed-empty__msg">还没有数据。先去设置里填 TMDB 凭据，然后就能开始刷了。</p>
+      <div class="row" style="justify-content:center">
+        <button class="btn btn--primary" id="btnOpenSettings2" type="button">去设置</button>
+        <button class="btn" id="btnFeedRetry" type="button">重试</button>
+      </div>
     </div>
   </section>
 

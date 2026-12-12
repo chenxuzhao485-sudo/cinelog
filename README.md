@@ -2,8 +2,11 @@
 
 像刷短视频一样刷电影：一张张海报刷过去，点「看过」就记住口味，越刷越准，专挑同类的小众好片。
 
-在线体验：**https://chenxuzhao485-sudo.github.io/cinelog/**
-Gitee 镜像：https://gitee.com/Sagiri12138/cinelog
+在线体验（国内直连）：**https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/**
+代码仓库：[GitHub](https://github.com/chenxuzhao485-sudo/cinelog) · [Gitee](https://gitee.com/Sagiri12138/cinelog)
+
+> 旧的 `github.io` 链接会自动跳转到上面的国内域名——GitHub Pages 的公网域名调不通国内 API，
+> 免费套餐又不允许把它加进云开发的 CORS 白名单。
 
 > 打开后用**用户名 + 口令**登录（账号找站长要）。每人一份独立片库，互相看不见；换设备登录同一个账号就能接着刷。
 

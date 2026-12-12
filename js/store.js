@@ -1,5 +1,6 @@
 /* 个人数据层：片库 / 评分 / 追剧进度 / 设置
- * 持久化：localStorage 为主，可导出/导入 JSON，也可与私有 Gist 同步（见 sync.js）
+ * 持久化：localStorage 为主，可导出/导入 JSON；共享同步见 api.js + app.js
+ * 删除用 removed 里的时间戳做墓碑，多人合并时不会把删掉的条目又复活
  */
 
 import { storage } from "./util.js";
@@ -23,6 +24,7 @@ export function emptyState() {
       onboarded: false,
     },
     items: {},
+    removed: {},
     updatedAt: 0,
     lastSyncAt: 0,
   };
@@ -146,6 +148,7 @@ export class Store {
       updatedAt: now,
     };
     this.state.items[item.key] = entry;
+    delete this.state.removed[item.key];
     this.save();
     return entry;
   }
@@ -171,6 +174,7 @@ export class Store {
   remove(key) {
     if (!(key in this.state.items)) return false;
     delete this.state.items[key];
+    this.state.removed[key] = Date.now();
     this.save();
     return true;
   }
@@ -188,6 +192,8 @@ export class Store {
   }
 
   clearAll() {
+    const now = Date.now();
+    for (const key of Object.keys(this.state.items)) this.state.removed[key] = now;
     this.state.items = {};
     this.save();
   }
@@ -230,7 +236,7 @@ export class Store {
     return this.state;
   }
 
-  /** 合并：同一条目取 updatedAt 更新的一份 */
+  /** 合并：同一条目取 updatedAt 更新的一份；删除记录按时间戳裁决 */
   merge(remote) {
     const incoming = normalizeState(remote);
     const before = Object.keys(this.state.items).length;
@@ -238,9 +244,25 @@ export class Store {
       const mine = this.state.items[key];
       if (!mine || (entry.updatedAt || 0) > (mine.updatedAt || 0)) this.state.items[key] = entry;
     }
+    for (const [key, ts] of Object.entries(incoming.removed)) {
+      if ((ts || 0) > (this.state.removed[key] || 0)) this.state.removed[key] = ts;
+    }
+    for (const [key, ts] of Object.entries(this.state.removed)) {
+      const entry = this.state.items[key];
+      if (entry && (entry.updatedAt || 0) <= (ts || 0)) delete this.state.items[key];
+    }
     this.state.updatedAt = Math.max(this.state.updatedAt || 0, incoming.updatedAt || 0);
     this.save();
     return Object.keys(this.state.items).length !== before;
+  }
+
+  /** 服务端返回的合并结果为准，整份替换（推送上行后用） */
+  applyServer(remote) {
+    const incoming = normalizeState(remote);
+    this.state.items = incoming.items;
+    this.state.removed = incoming.removed;
+    this.state.updatedAt = Math.max(this.state.updatedAt || 0, incoming.updatedAt || 0);
+    this.save();
   }
 
   markSynced(at = Date.now()) {
@@ -258,9 +280,16 @@ function normalizeState(raw) {
     version: VERSION,
     settings: { ...base.settings, ...(raw.settings || {}) },
     items: {},
+    removed: {},
     updatedAt: Number(raw.updatedAt) || 0,
     lastSyncAt: Number(raw.lastSyncAt) || 0,
   };
+
+  const removedRaw = raw.removed && typeof raw.removed === "object" ? raw.removed : {};
+  for (const [key, ts] of Object.entries(removedRaw)) {
+    const t = Number(ts) || 0;
+    if (key && t > 0) state.removed[key] = t;
+  }
 
   const items = raw.items && typeof raw.items === "object" ? raw.items : {};
   for (const [key, entry] of Object.entries(items)) {

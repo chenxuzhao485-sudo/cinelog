@@ -1,10 +1,10 @@
 /* TMDB 数据层：检索 / 详情 / 演员 / 分类 / 推荐
  *
  * 网络说明（重要）：
- *   api.themoviedb.org 在中国大陆通常不可直连，本项目把接口地址做成可配置的
- *   baseURL，默认官方地址，推荐填自己部署的 Cloudflare Worker 转发地址，
- *   例如 https://xxx.workers.dev/3（见 worker/tmdb-proxy.js）。
- *   海报图片走 image.tmdb.org，国内一般可直连，无需代理。
+ *   api.themoviedb.org 在中国大陆通常不可直连。本项目所有 TMDB 请求都走
+ *   「共享后端」转发（js/api.js 的 tmdb()），Key 存在云函数里，前端不接触。
+ *   Tmdb 支持注入 transport，方便测试或换成别的转发方式。
+ *   海报图片走 image.tmdb.org，国内一般能直连，无需代理。
  */
 
 import { looksLikeBearer } from "./util.js";
@@ -133,7 +133,8 @@ export function normalizeDetails(raw, type) {
 }
 
 export class Tmdb {
-  constructor(key = "", { base = DEFAULT_BASE, secret = "", lang = "zh-CN" } = {}) {
+  constructor(key = "", { base = DEFAULT_BASE, secret = "", lang = "zh-CN", transport = null } = {}) {
+    this.transport = transport;
     this.key = String(key || "").trim();
     this.base = normalizeBase(base);
     this.secret = String(secret || "").trim();
@@ -148,7 +149,8 @@ export class Tmdb {
     return this.key.length > 0;
   }
 
-  configure({ key, base, secret, lang } = {}) {
+  configure({ key, base, secret, lang, transport } = {}) {
+    if (transport !== undefined) this.transport = transport;
     if (key !== undefined) this.key = String(key || "").trim();
     if (base !== undefined) this.base = normalizeBase(base);
     if (secret !== undefined) this.secret = String(secret || "").trim();
@@ -184,6 +186,11 @@ export class Tmdb {
     if (!force && hit && Date.now() - hit.t < ttl) return hit.v;
 
     const data = await this._limited(async () => {
+      if (this.transport) {
+        const query = Object.fromEntries(search.entries());
+        delete query.api_key;
+        return await this.transport(path, query);
+      }
       let res;
       try {
         res = await fetch(url, {

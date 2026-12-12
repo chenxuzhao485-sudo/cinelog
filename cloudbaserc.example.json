@@ -1,0 +1,22 @@
+{
+  "envId": "把这里换成你的环境 ID",
+  "functionRoot": "./functions",
+  "functions": [
+    {
+      "name": "cinelog",
+      "runtime": "Nodejs24.11",
+      "handler": "index.main",
+      "timeout": 20,
+      "memorySize": 1024,
+      "installDependency": false,
+      "description": "cinelog-shared-api",
+      "envVariables": {
+        "APP_PASSWORD": "共享口令，告诉同学的那个",
+        "SESSION_SECRET": "一串长随机字符",
+        "TMDB_KEY": "TMDB 的 v3 Key 或 v4 读令牌",
+        "GH_TOKEN": "只勾了 gist 权限的 GitHub token",
+        "GIST_ID": ""
+      }
+    }
+  ]
+}

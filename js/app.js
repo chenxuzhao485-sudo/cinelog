@@ -1,9 +1,9 @@
 /* 主逻辑：路由、刷片、片库、搜索、详情、设置、云同步 */
 
 import { featuresOf, store } from "./store.js";
-import { Tmdb, DEFAULT_BASE } from "./tmdb.js";
+import { Tmdb } from "./tmdb.js";
 import { FeedEngine } from "./feed.js";
-import { GistSync } from "./sync.js";
+import * as api from "./api.js";
 import {
   closeModal,
   detailHtml,
@@ -18,15 +18,14 @@ import {
 } from "./ui.js";
 import { debounce, qs, qsa } from "./util.js";
 
-const tmdb = new Tmdb(store.settings.tmdbKey, {
-  base: store.settings.baseUrl || DEFAULT_BASE,
-  secret: store.settings.proxySecret,
-  lang: store.settings.lang,
+const tmdb = new Tmdb("server", {
+  transport: (path, params) => api.tmdb(path, params),
 });
 
 const engine = new FeedEngine({ tmdb, store });
 
-let sync = null;
+/* 共享后端同步状态 */
+let applyingRemote = false;
 
 const app = {
   view: "feed",
@@ -59,14 +58,37 @@ async function init() {
   store.load();
   bindEvents();
   bindStore();
-  setSyncState(store.settings.ghToken && store.settings.gistId ? "ok" : "none");
+  wireGate();
+  setSyncState("none");
 
-  if (!tmdb.configured) {
-    showFeedEmpty();
-    openSettings({ firstRun: true });
+  if (!api.getToken()) {
+    showGate();
     return;
   }
+  await startShared();
+}
 
+/** 已登录：拉共享片库 → 进入主界面 */
+async function startShared() {
+  hideGate();
+  setSyncState("busy");
+  try {
+    const remote = await api.pull();
+    if (remote) {
+      applyingRemote = true;
+      store.merge(remote);
+      applyingRemote = false;
+    }
+    setSyncState("ok");
+  } catch (err) {
+    applyingRemote = false;
+    setSyncState("err");
+    if (err.needsLogin) {
+      showGate("登录已过期，请重新输入口令");
+      return;
+    }
+    toast(err.message || "拉取共享数据失败", "err");
+  }
   await bootData();
 }
 
@@ -82,8 +104,6 @@ async function bootData() {
   }
 
   await Promise.all([refreshFeed(true), renderLibrary(), runSearch({ reset: true })]);
-
-  if (store.settings.autoSync && store.settings.ghToken && store.settings.gistId) pullFromCloud({ silent: true });
 }
 
 /* ============================ 视图路由 ============================ */
@@ -536,59 +556,29 @@ async function openPerson(personId) {
 
 /* ============================ 设置 ============================ */
 
-function settingsHtml({ firstRun = false } = {}) {
-  const s = store.settings;
+function settingsHtml() {
   const counts = store.counts();
+  const loggedIn = Boolean(api.getToken());
   return `
 <div class="settings">
   <div>
-    <h2>${firstRun ? "先配置数据源" : "设置"}</h2>
+    <h2>设置</h2>
     <p class="note">
-      本项目零成本：GitHub Pages 免费托管，数据来自 TMDB（免费），个人数据存在你的浏览器里。
-      国内直连 <code>api.themoviedb.org</code> 通常不通，建议填自己部署的 Cloudflare Worker 转发地址（免费，见 README）。
+      片库存在共享服务器上：所有用同一口令登录的人看到的是同一份数据。
+      电影数据由服务器转发，不需要自己申请 TMDB Key。
     </p>
   </div>
 
   <div class="field">
-    <label for="setKey">TMDB API Key / Read Token</label>
-    <input id="setKey" type="password" value="${escapeAttr(s.tmdbKey)}" placeholder="32 位 API Key，或 eyJ 开头的 v4 读令牌" autocomplete="off" />
-    <span class="hint">在 themoviedb.org → 设置 → API 里免费申请。</span>
-  </div>
-
-  <div class="field">
-    <label for="setBase">接口地址（Base URL）</label>
-    <input id="setBase" type="text" value="${escapeAttr(s.baseUrl)}" placeholder="${DEFAULT_BASE}" autocomplete="off" />
-    <span class="hint">国内建议填 Worker 地址，例如 <code>https://你的名字.workers.dev/3</code>；留空则用官方地址。</span>
-  </div>
-
-  <div class="field">
-    <label for="setSecret">代理密钥（可选）</label>
-    <input id="setSecret" type="password" value="${escapeAttr(s.proxySecret)}" placeholder="Worker 上设了 SECRET 才需要填" autocomplete="off" />
+    <label>登录状态</label>
+    <div class="hint">${loggedIn ? "已登录（口令已保存在本机浏览器，可随时退出）" : "未登录"}</div>
   </div>
 
   <div class="row">
-    <button class="btn btn--primary" id="btnTest" type="button">测试连接</button>
-    <button class="btn" id="btnSaveSettings" type="button">保存</button>
-    <button class="btn btn--small" id="btnDiagnose" type="button">运行诊断</button>
-    <span class="status" id="testStatus" style="margin:0"></span>
+    <button class="btn btn--small" id="btnSyncNow" type="button">立即同步</button>
+    <button class="btn btn--small" id="btnSyncPush" type="button">把本机数据上传</button>
+    <button class="btn btn--small btn--danger" id="btnLogout" type="button">退出登录</button>
   </div>
-  <pre id="diagOut" class="diag" hidden></pre>
-
-  <div class="divider"></div>
-
-  <h3>跨设备同步（可选，免费）</h3>
-  <p class="hint">把片库保存到你的私有 GitHub Gist。只需要一个勾了 <code>gist</code> 权限的 token，不花钱、不经过任何服务器。</p>
-  <div class="field">
-    <label for="setToken">GitHub Token</label>
-    <input id="setToken" type="password" value="${escapeAttr(s.ghToken)}" placeholder="ghp_… 或 github_pat_…" autocomplete="off" />
-  </div>
-  <div class="row">
-    <button class="btn btn--small" id="btnConnectSync" type="button">连接并创建/绑定 Gist</button>
-    <button class="btn btn--small" id="btnPull" type="button">从云端拉取</button>
-    <button class="btn btn--small" id="btnPush" type="button">上传到云端</button>
-  </div>
-  <label class="check"><input type="checkbox" id="setAutoSync" ${s.autoSync ? "checked" : ""} /> 自动同步（每次修改后上传）</label>
-  <div class="hint" id="syncInfo">${s.gistId ? `已绑定 Gist：<code>${escapeHtmlText(s.gistId)}</code>` : "尚未绑定 Gist"}</div>
 
   <div class="divider"></div>
 
@@ -603,118 +593,33 @@ function settingsHtml({ firstRun = false } = {}) {
   <input id="importFile" type="file" accept="application/json,.json" hidden />
 
   <div class="note note--warn">
-    隐私：片库只存在本机浏览器（localStorage），只有你主动开启同步或导出时才会离开这台设备。
-    清空浏览器数据会连同片库一起消失，建议偶尔导出备份。
+    片库会同步到云端，所以「清空片库」会把所有人的都清空。操作前建议先导出备份。
   </div>
 </div>`;
 }
 
-function openSettings({ firstRun = false } = {}) {
-  openModal(settingsHtml({ firstRun }));
+function openSettings() {
+  openModal(settingsHtml());
   wireSettings();
 }
 
 function wireSettings() {
   const box = qs(".modal__box");
-  const read = () => ({
-    tmdbKey: qs("#setKey", box).value.trim(),
-    baseUrl: qs("#setBase", box).value.trim(),
-    proxySecret: qs("#setSecret", box).value.trim(),
-    ghToken: qs("#setToken", box).value.trim(),
-    autoSync: qs("#setAutoSync", box).checked,
-  });
 
-  qs("#btnTest", box).addEventListener("click", async () => {
-    const status = qs("#testStatus", box);
-    const { tmdbKey, baseUrl, proxySecret } = read();
-    if (!tmdbKey) {
-      status.textContent = "先填 API Key";
-      status.classList.add("status--err");
-      return;
-    }
-    status.classList.remove("status--err");
-    status.textContent = "测试中…";
-    const probe = new Tmdb(tmdbKey, { base: baseUrl || DEFAULT_BASE, secret: proxySecret });
-    try {
-      const r = await probe.ping();
-      status.textContent = `连接成功（${r.ms}ms）`;
-      toast("连接正常", "ok");
-    } catch (err) {
-      status.classList.add("status--err");
-      status.textContent = err.message;
-    }
-  });
-
-  qs("#btnSaveSettings", box).addEventListener("click", async () => {
-    const next = read();
-    store.updateSettings({ ...next, onboarded: true });
-    tmdb.configure({ key: next.tmdbKey, base: next.baseUrl || DEFAULT_BASE, secret: next.proxySecret });
-    toast("已保存", "ok");
+  qs("#btnSyncNow", box).addEventListener("click", async () => {
     closeModal();
-    engine.reset();
-    await bootData();
+    await pullNow();
   });
 
-  qs("#btnDiagnose", box).addEventListener("click", async () => {
-    const out = qs("#diagOut", box);
-    const { tmdbKey, baseUrl, proxySecret } = read();
-    out.hidden = false;
-    if (!tmdbKey) {
-      out.textContent = "先填 API Key";
-      return;
-    }
-
-    const probe = new Tmdb(tmdbKey, { base: baseUrl || DEFAULT_BASE, secret: proxySecret });
-    const checks = [
-      ["配置 /configuration", () => probe.get("/configuration", {}, { ttl: 0, force: true })],
-      ["分类 /genre/movie/list", () => probe.get("/genre/movie/list", {}, { ttl: 0, force: true })],
-      ["热门 /trending/all/week", () => probe.get("/trending/all/week", {}, { ttl: 0, force: true })],
-      ["电影详情 /movie/603", () => probe.details("movie", 603)],
-      ["剧集详情 /tv/1399", () => probe.details("tv", 1399)],
-      ["搜索 /search/multi", () => probe.search("盗梦空间")],
-    ];
-
-    const lines = [`接口地址：${probe.base}`];
-    out.textContent = lines.join("\n");
-    for (const [name, fn] of checks) {
-      const t0 = performance.now();
-      try {
-        await fn();
-        lines.push(`✓ ${name}   ${Math.round(performance.now() - t0)}ms`);
-      } catch (err) {
-        lines.push(`✗ ${name}\n     ${err.message}`);
-      }
-      out.textContent = lines.join("\n");
-    }
-    lines.push("\n把这段结果截图发我");
-    out.textContent = lines.join("\n");
+  qs("#btnSyncPush", box).addEventListener("click", async () => {
+    closeModal();
+    await pushNow();
+    toast("已上传", "ok");
   });
 
-  qs("#btnConnectSync", box).addEventListener("click", async () => {    const { ghToken } = read();
-    if (!ghToken) return toast("先填 GitHub Token", "err");
-    const info = qs("#syncInfo", box);
-    info.textContent = "正在连接 GitHub…";
-    try {
-      sync = new GistSync({ token: ghToken });
-      const me = await sync.whoami();
-      store.updateSettings({ ghToken });
-      const created = await sync.ensure({ app: "cinelog", version: 2, state: store.exportState() });
-      store.updateSettings({ gistId: sync.gistId });
-      info.innerHTML = `已连接 <b>${escapeHtmlText(me.login)}</b> · Gist <code>${escapeHtmlText(sync.gistId)}</code>`;
-      toast(created.created ? "已创建私有 Gist 并上传" : "已绑定现有 Gist", "ok");
-      setSyncState("ok");
-    } catch (err) {
-      info.textContent = err.message;
-      toast(err.message, "err");
-      setSyncState("err");
-    }
-  });
-
-  qs("#btnPull", box).addEventListener("click", () => pullFromCloud({ fromSettings: true }));
-  qs("#btnPush", box).addEventListener("click", () => pushToCloud({ fromSettings: true }));
-
-  qs("#setAutoSync", box).addEventListener("change", (e) => {
-    store.updateSettings({ autoSync: e.target.checked });
+  qs("#btnLogout", box).addEventListener("click", () => {
+    if (!confirm("退出后需要重新输入口令才能继续使用，确定吗？")) return;
+    logout();
   });
 
   qs("#btnExport", box).addEventListener("click", exportJson);
@@ -728,7 +633,7 @@ function wireSettings() {
   });
 
   qs("#btnClearAll", box).addEventListener("click", () => {
-    if (!confirm("清空所有片库数据？这个操作不可撤销（建议先导出备份）。")) return;
+    if (!confirm("清空所有片库数据？所有人的片库都会被清空，且不可撤销。")) return;
     store.clearAll();
     engine.reset();
     toast("已清空");
@@ -736,81 +641,124 @@ function wireSettings() {
     refreshFeed(true);
   });
 }
-
-/* ============================ 云同步 ============================ */
+/* ============================ 共享同步 ============================ */
 
 function setSyncState(state) {
   const dot = qs("#syncDot");
   if (dot) dot.dataset.s = state;
 }
 
-function ensureSync() {
-  const { ghToken, gistId } = store.settings;
-  if (!ghToken) throw new Error("还没填 GitHub Token");
-  sync = new GistSync({ token: ghToken, gistId });
-  return sync;
+let pushTimer = 0;
+let pushing = false;
+
+/** 本地有改动 → 防抖 2.5 秒后上传 */
+function schedulePush() {
+  if (applyingRemote || pushing) return;
+  if (!api.getToken()) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(pushNow, 2500);
 }
 
-async function pullFromCloud({ silent = false, fromSettings = false } = {}) {
-  if (app.syncing) return;
-  app.syncing = true;
+/** 上传本地片库，服务端合并后回写 */
+async function pushNow() {
+  if (applyingRemote || pushing) return;
+  if (!api.getToken()) return;
+  pushing = true;
+  setSyncState("busy");
   try {
-    setSyncState("busy");
-    const client = ensureSync();
-    const remote = await client.pull();
-    if (!remote?.state) {
-      if (!silent) toast("云端还没有数据", "info");
-      setSyncState("ok");
-      return;
-    }
-    const changed = store.merge(remote.state);
-    store.updateSettings({ gistId: client.gistId });
+    const merged = await api.push(store.exportState());
+    applyingRemote = true;
+    if (merged) store.applyServer(merged);
+    applyingRemote = false;
     store.markSynced();
     setSyncState("ok");
-    if (!silent) toast(changed ? "已从云端合并" : "云端与本地一致", "ok");
+    if (app.view === "library") renderLibrary();
+    updateFeedHint();
+  } catch (err) {
+    applyingRemote = false;
+    setSyncState("err");
+    if (err.needsLogin) showGate("登录已过期，请重新输入口令");
+  } finally {
+    pushing = false;
+  }
+}
+
+/** 手动从云端拉取（设置里用） */
+async function pullNow({ silent = false } = {}) {
+  setSyncState("busy");
+  try {
+    const remote = await api.pull();
+    applyingRemote = true;
+    if (remote) store.merge(remote);
+    applyingRemote = false;
+    setSyncState("ok");
+    if (!silent) toast("已与云端同步", "ok");
     refreshFeed(true);
     renderLibrary();
-    if (fromSettings) closeModal();
   } catch (err) {
+    applyingRemote = false;
     setSyncState("err");
-    if (!silent) toast(err.message, "err");
-  } finally {
-    app.syncing = false;
+    if (err.needsLogin) showGate("登录已过期，请重新输入口令");
+    else if (!silent) toast(err.message, "err");
   }
 }
 
-let pushTimer = 0;
-async function pushToCloud({ fromSettings = false } = {}) {
-  clearTimeout(pushTimer);
-  if (app.syncing) return null;
-  app.syncing = true;
-  try {
-    setSyncState("busy");
-    const client = ensureSync();
-    const res = await client.push(store.exportState());
-    store.updateSettings({ gistId: client.gistId });
-    store.markSynced();
-    setSyncState("ok");
-    if (fromSettings) {
-      toast("已上传到云端", "ok");
-      closeModal();
+/* ============================ 登录门 ============================ */
+
+function showGate(message = "") {
+  const gate = qs("#gate");
+  if (!gate) return;
+  gate.hidden = false;
+  document.body.classList.add("is-gated");
+  const err = qs("#gateErr");
+  if (err) err.textContent = message;
+  const input = qs("#gatePassword");
+  if (input) {
+    input.value = "";
+    setTimeout(() => input.focus(), 60);
+  }
+}
+
+function hideGate() {
+  const gate = qs("#gate");
+  if (gate) gate.hidden = true;
+  document.body.classList.remove("is-gated");
+}
+
+function wireGate() {
+  const form = qs("#gateForm");
+  if (!form) return;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = qs("#gatePassword");
+    const btn = qs("#gateSubmit");
+    const err = qs("#gateErr");
+    const password = input?.value.trim() || "";
+    if (!password) {
+      if (err) err.textContent = "先输入口令";
+      return;
     }
-    return res;
-  } catch (err) {
-    setSyncState("err");
-    if (fromSettings) toast(err.message, "err");
-    return null;
-  } finally {
-    app.syncing = false;
-  }
+    if (btn) btn.disabled = true;
+    if (err) err.textContent = "";
+    try {
+      await api.login(password);
+      hideGate();
+      await startShared();
+    } catch (e) {
+      if (err) err.textContent = e.message || "登录失败";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 }
 
-function schedulePush() {
-  if (app.syncing) return;
-  if (!store.settings.autoSync || !store.settings.ghToken || !store.settings.gistId) return;
-  clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => pushToCloud(), 4000);
+function logout() {
+  api.clearToken();
+  store.clearAll();
+  closeModal();
+  showGate("已退出登录");
 }
+
 
 /* ============================ 导入导出 ============================ */
 

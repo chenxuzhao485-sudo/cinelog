@@ -412,3 +412,84 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   .act-btn--detail { margin-left: 0; }
   .feed-topbar { padding: 8px 14px; }
 }
+
+/* ============================ 登录门 ============================ */
+
+body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
+
+.gate {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  z-index: 60;
+  background:
+    radial-gradient(900px 520px at 70% -10%, rgba(240, 180, 41, 0.16), transparent 62%),
+    radial-gradient(800px 460px at 10% 110%, rgba(91, 157, 255, 0.14), transparent 60%),
+    var(--bg);
+}
+
+.gate__card {
+  width: min(400px, 100%);
+  background: linear-gradient(180deg, rgba(26, 31, 43, 0.96), rgba(16, 19, 27, 0.98));
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 34px 28px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  text-align: center;
+}
+
+.gate__mark {
+  font-size: 40px;
+  line-height: 1;
+  filter: drop-shadow(0 6px 18px rgba(240, 180, 41, 0.35));
+}
+
+.gate__title {
+  margin: 2px 0 0;
+  font-size: 26px;
+  letter-spacing: 0.14em;
+}
+
+.gate__sub {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.gate__input {
+  height: 46px;
+  font-size: 16px;
+  text-align: center;
+  letter-spacing: 0.05em;
+}
+
+.gate__submit {
+  height: 46px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.gate__err {
+  min-height: 18px;
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.gate__tip {
+  margin: 6px 0 0;
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 480px) {
+  .gate__card { padding: 28px 20px 22px; }
+  .gate__title { font-size: 23px; }
+}

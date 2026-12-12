@@ -55,13 +55,16 @@ const app = {
 /* ============================ 启动 ============================ */
 
 async function init() {
-  store.load();
   bindEvents();
   bindStore();
   wireGate();
+
+  const user = api.getUser();
+  const token = api.getToken();
+  store.load(user);
   setSyncState("none");
 
-  if (!api.getToken()) {
+  if (!token || !user) {
     showGate();
     return;
   }
@@ -558,7 +561,7 @@ async function openPerson(personId) {
 
 function settingsHtml() {
   const counts = store.counts();
-  const loggedIn = Boolean(api.getToken());
+  const loggedIn = Boolean(api.getToken()) && Boolean(api.getUser());
   return `
 <div class="settings">
   <div>
@@ -571,7 +574,7 @@ function settingsHtml() {
 
   <div class="field">
     <label>登录状态</label>
-    <div class="hint">${loggedIn ? "已登录（口令已保存在本机浏览器，可随时退出）" : "未登录"}</div>
+    <div class="hint">${loggedIn ? `已登录：<b>${escapeHtmlText(api.getUser() || "")}</b>（退出后需要重新登录）` : "未登录"}</div>
   </div>
 
   <div class="row">
@@ -716,11 +719,10 @@ function showGate(message = "") {
   document.body.classList.add("is-gated");
   const err = qs("#gateErr");
   if (err) err.textContent = message;
+  const userInput = qs("#gateUser");
   const input = qs("#gatePassword");
-  if (input) {
-    input.value = "";
-    setTimeout(() => input.focus(), 60);
-  }
+  if (input) input.value = "";
+  setTimeout(() => (userInput?.value ? input : userInput)?.focus(), 60);
 }
 
 function hideGate() {
@@ -734,18 +736,21 @@ function wireGate() {
   if (!form) return;
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const userInput = qs("#gateUser");
     const input = qs("#gatePassword");
     const btn = qs("#gateSubmit");
     const err = qs("#gateErr");
+    const user = userInput?.value.trim() || "";
     const password = input?.value.trim() || "";
-    if (!password) {
-      if (err) err.textContent = "先输入口令";
+    if (!user || !password) {
+      if (err) err.textContent = "用户名和口令都要填";
       return;
     }
     if (btn) btn.disabled = true;
     if (err) err.textContent = "";
     try {
-      await api.login(password);
+      await api.login(user, password);
+      store.load(api.getUser());
       hideGate();
       await startShared();
     } catch (e) {
@@ -758,7 +763,7 @@ function wireGate() {
 
 function logout() {
   api.clearToken();
-  store.clearAll();
+  store.load("");
   closeModal();
   showGate("已退出登录");
 }

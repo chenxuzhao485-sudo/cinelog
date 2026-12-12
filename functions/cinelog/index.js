@@ -1,25 +1,25 @@
 "use strict";
 
 /**
- * 影迹 CineLog · 共享后端（腾讯云开发云函数）
+ * 影迹 CineLog · 后端（腾讯云开发云函数）
  *
- * 一个函数干三件事：
- *   1. 口令登录：校验共享口令，签发 30 天的 HMAC token
- *   2. 共享片库：所有人共用一份数据，按每条的 updatedAt 合并
- *   3. TMDB 转发：TMDB Key 只存在服务端环境变量里，前端永远拿不到
+ * 干四件事：
+ *   1. 账号登录：用户名 + 口令，签发 30 天 HMAC token（token 里带用户身份）
+ *   2. 个人片库：每人一份数据，互相看不见；同一人多次推送按 updatedAt 合并
+ *   3. TMDB 转发：TMDB Key 只在服务端，前端永远拿不到
+ *   4. 账号表：由环境变量 ACCOUNTS 维护，站长加人只需改这里
  *
- * 调用方式（HTTP 网关把 /api 路由到这个函数）：
- *   POST /api                     { action: "login", password }
- *   POST /api                     { action: "pull", token }
- *   POST /api                     { action: "push", token, state }
- *   GET  /api/tmdb/3/movie/603    （原样转发到 api.themoviedb.org）
+ * 调用方式（HTTP 网关把 /api 路由到这个函数，请求体直接作为 event）：
+ *   POST { action: "login",  user, password }
+ *   POST { action: "pull",   token }
+ *   POST { action: "push",   token, state }
+ *   POST { action: "tmdb",   token, path, query }
  */
 
 const crypto = require("node:crypto");
 const https = require("node:https");
 
 const ENV_ID = process.env.TCB_ENV || process.env.SCF_NAMESPACE || "";
-
 const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
 
 const CORS = {
@@ -43,59 +43,114 @@ function fail(statusCode, message) {
   return send(statusCode, { ok: false, error: message });
 }
 
-function textSend(statusCode, text) {
-  return {
-    statusCode,
-    headers: { "content-type": "application/json; charset=utf-8" },
-    body: text,
-  };
+/* ============================ 账号表 ============================ */
+
+/** 环境变量 ACCOUNTS 支持两种写法：
+ *   JSON: {"alice":"pass1","bob":"pass2"}
+ *   冒号: alice:pass1,bob:pass2
+ */
+function loadAccounts() {
+  const raw = String(process.env.ACCOUNTS || "").trim();
+  if (!raw) return {};
+  const out = {};
+  try {
+    const json = JSON.parse(raw);
+    for (const [name, pass] of Object.entries(json)) {
+      if (name && typeof pass === "string") out[normalizeUser(name)] = pass;
+    }
+    return out;
+  } catch {
+    /* 不是 JSON，按 k:v 解析 */
+  }
+  for (const pair of raw.split(",")) {
+    const idx = pair.indexOf(":");
+    if (idx <= 0) continue;
+    const name = normalizeUser(pair.slice(0, idx));
+    const pass = pair.slice(idx + 1);
+    if (name && pass) out[name] = pass;
+  }
+  return out;
+}
+
+function normalizeUser(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 24);
+}
+
+/** 定长比较，避免时序侧信道 */
+function safeEqual(a, b) {
+  const ha = crypto.createHash("sha256").update(String(a)).digest();
+  const hb = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
 }
 
 /* ============================ Token ============================ */
 
-function b64url(buf) {
-  return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function b64url(input) {
+  return Buffer.from(input).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function signExp(exp) {
+function unb64url(input) {
+  const pad = input.replace(/-/g, "+").replace(/_/g, "/");
+  return Buffer.from(pad, "base64").toString("utf8");
+}
+
+function signToken(user, exp) {
   const secret = process.env.SESSION_SECRET || "";
-  const mac = crypto.createHmac("sha256", secret).update(`cinelog|${exp}`).digest();
-  return `${exp}.${b64url(mac)}`;
+  const mac = crypto.createHmac("sha256", secret).update(`cinelog|${user}|${exp}`).digest();
+  return `${b64url(user)}.${exp}.${b64url(mac)}`;
 }
 
+/** 返回 { ok, user } */
 function verifyToken(token) {
   const raw = String(token || "").trim();
-  if (!raw) return false;
-  const [expRaw, sig] = raw.split(".");
+  if (!raw) return { ok: false };
+  const parts = raw.split(".");
+  if (parts.length !== 3) return { ok: false };
+  const [userRaw, expRaw, sig] = parts;
   const exp = Number(expRaw);
-  if (!Number.isFinite(exp) || exp < Date.now()) return false;
-  const expected = signExp(exp).split(".")[1];
-  if (!sig || sig.length !== expected.length) return false;
+  if (!Number.isFinite(exp) || exp < Date.now()) return { ok: false };
+
+  let user = "";
   try {
-    return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+    user = normalizeUser(unb64url(userRaw));
   } catch {
-    return false;
+    return { ok: false };
   }
+  if (!user) return { ok: false };
+
+  const expected = signToken(user, exp).split(".")[2];
+  if (!sig || sig.length !== expected.length) return { ok: false };
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+  return { ok: true, user };
 }
 
 function tokenFrom(event, body) {
-  const header = (event.headers || {})["x-cinelog-token"] || (event.headers || {})["X-CineLog-Token"];
-  const auth = (event.headers || {}).authorization || (event.headers || {}).Authorization || "";
+  const headers = event.headers || {};
+  const header = headers["x-cinelog-token"] || headers["X-CineLog-Token"];
+  const auth = headers.authorization || headers.Authorization || "";
   const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7) : "";
   return body?.token || header || bearer || "";
 }
 
-/* ============================ 共享状态存取（GitHub Gist） ============================
- * 免费体验版环境不会给云函数注入腾讯云 API 凭据，用不了云存储/数据库。
- * 云端跑在腾讯云的机器上，出网正常，所以把共享数据放在一个 secret Gist 里：
- *   - 写操作只有持有 GH_TOKEN 的本函数能做，浏览器拿不到 token
- *   - 每次 pull/push 各一个请求，5 人以内远远够用（限额 5000 次/小时）
- * ================================================================================= */
+/* ============================ 存储（GitHub Gist） ============================
+ * 免费体验版环境不给云函数注入腾讯云凭据，用不了云存储/数据库；
+ * 云函数出网正常，所以把整份数据放到一个 secret Gist 里，只有函数持有 token。
+ * 结构：{ version: 3, users: { alice: {items, removed, updatedAt}, bob: {...} } }
+ */
 
 const GH_API = "https://api.github.com";
 const GIST_FILE = "cinelog-state.json";
 
 let cachedGistId = process.env.GIST_ID || "";
+let cachedData = null; // 同一实例内的短命缓存，减少 Gist 请求
 
 function ghHeaders() {
   return {
@@ -107,12 +162,8 @@ function ghHeaders() {
   };
 }
 
-function emptyState() {
-  return { version: 2, items: {}, removed: {}, rev: 0, updatedAt: 0 };
-}
-
 async function ghFetch(path, init = {}) {
-  const res = await fetch(`${GH_API}${path}`, { ...init, headers: ghHeaders() });
+  const res = await fetch(`${GH_API}${path}`, { ...init, headers: ghHeaders(), signal: AbortSignal.timeout(12000) });
   const text = await res.text();
   let json = null;
   try {
@@ -121,86 +172,100 @@ async function ghFetch(path, init = {}) {
     /* ignore */
   }
   if (!res.ok) {
-    const msg = json?.message || `GitHub ${res.status}`;
-    const err = new Error(msg);
+    const err = new Error(json?.message || `GitHub ${res.status}`);
     err.status = res.status;
     throw err;
   }
   return json;
 }
 
-async function readState() {
+function emptyDb() {
+  return { version: 3, users: {}, updatedAt: 0 };
+}
+
+function normalizeDb(raw) {
+  const db = emptyDb();
+  if (!raw || typeof raw !== "object") return db;
+  db.updatedAt = Number(raw.updatedAt) || 0;
+  const users = raw.users && typeof raw.users === "object" ? raw.users : {};
+  for (const [name, slice] of Object.entries(users)) {
+    const uid = normalizeUser(name);
+    if (!uid) continue;
+    db.users[uid] = normalizeSlice(slice);
+  }
+  return db;
+}
+
+function emptySlice() {
+  return { items: {}, removed: {}, updatedAt: 0 };
+}
+
+function normalizeSlice(raw) {
+  const slice = emptySlice();
+  if (!raw || typeof raw !== "object") return slice;
+  slice.updatedAt = Number(raw.updatedAt) || 0;
+  slice.items = raw.items && typeof raw.items === "object" ? raw.items : {};
+  slice.removed = raw.removed && typeof raw.removed === "object" ? raw.removed : {};
+  return slice;
+}
+
+async function readDb() {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
-  if (!cachedGistId) return emptyState();
+  if (cachedData) return cachedData;
+  if (!cachedGistId) return emptyDb();
 
   try {
     const gist = await ghFetch(`/gists/${cachedGistId}`);
     const file = gist?.files?.[GIST_FILE];
-    if (!file) return emptyState();
+    if (!file) return emptyDb();
     let content = file.content || "";
     if (file.truncated && file.raw_url) {
-      const raw = await fetch(file.raw_url);
+      const raw = await fetch(file.raw_url, { signal: AbortSignal.timeout(12000) });
       content = await raw.text();
     }
-    if (!content.trim()) return emptyState();
-    return normalizeRemote(JSON.parse(content));
+    if (!content.trim()) return emptyDb();
+    cachedData = normalizeDb(JSON.parse(content));
+    return cachedData;
   } catch (err) {
-    if (err.status === 404) return emptyState();
+    if (err.status === 404) return emptyDb();
     throw err;
   }
 }
 
-async function writeState(state) {
+async function writeDb(db) {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
-
-  const payload = { [GIST_FILE]: { content: JSON.stringify(state) } };
+  const payload = { [GIST_FILE]: { content: JSON.stringify(db) } };
 
   if (!cachedGistId) {
     const created = await ghFetch("/gists", {
       method: "POST",
       body: JSON.stringify({
-        description: "影迹 CineLog · 共享片库数据（由云函数写入，请勿手改）",
+        description: "影迹 CineLog · 云端数据（由云函数写入，请勿手改）",
         public: false,
         files: payload,
       }),
     });
     cachedGistId = created.id;
-    return cachedGistId;
+  } else {
+    await ghFetch(`/gists/${cachedGistId}`, { method: "PATCH", body: JSON.stringify({ files: payload }) });
   }
-
-  const updated = await ghFetch(`/gists/${cachedGistId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ files: payload }),
-  });
-  return updated?.id || cachedGistId;
+  cachedData = db;
+  return cachedGistId;
 }
 
-function normalizeRemote(raw) {
-  const out = emptyState();
-  if (!raw || typeof raw !== "object") return out;
-  out.rev = Number(raw.rev) || 0;
-  out.updatedAt = Number(raw.updatedAt) || 0;
-  out.items = raw.items && typeof raw.items === "object" ? raw.items : {};
-  out.removed = raw.removed && typeof raw.removed === "object" ? raw.removed : {};
-  return out;
-}
-
-/** 服务端合并：谁新就用谁；删除记录比条目新则删掉 */
-function mergeStates(server, incoming) {
-  const merged = normalizeRemote(server);
-  const client = normalizeRemote(incoming);
+/** 单人数据合并：谁新用谁；删除时间戳比条目新则删掉 */
+function mergeSlice(server, incoming) {
+  const merged = normalizeSlice(server);
+  const client = normalizeSlice(incoming);
 
   for (const [key, entry] of Object.entries(client.items)) {
     if (!entry || !entry.key) continue;
     const mine = merged.items[key];
-    if (!mine || (Number(entry.updatedAt) || 0) > (Number(mine.updatedAt) || 0)) {
-      merged.items[key] = entry;
-    }
+    if (!mine || (Number(entry.updatedAt) || 0) > (Number(mine.updatedAt) || 0)) merged.items[key] = entry;
   }
 
-  for (const [key, ts] of Object.entries(client.removed || {})) {
-    const t = Number(ts) || 0;
-    if (t > (Number(merged.removed[key]) || 0)) merged.removed[key] = t;
+  for (const [key, ts] of Object.entries(client.removed)) {
+    if ((Number(ts) || 0) > (Number(merged.removed[key]) || 0)) merged.removed[key] = ts;
   }
 
   for (const [key, ts] of Object.entries(merged.removed)) {
@@ -208,67 +273,11 @@ function mergeStates(server, incoming) {
     if (entry && (Number(entry.updatedAt) || 0) <= (Number(ts) || 0)) delete merged.items[key];
   }
 
-  merged.updatedAt = Math.max(
-    Number(merged.updatedAt) || 0,
-    Number(client.updatedAt) || 0,
-    Date.now(),
-  );
-  merged.rev = (Number(merged.rev) || 0) + 1;
+  merged.updatedAt = Math.max(Number(merged.updatedAt) || 0, Number(client.updatedAt) || 0, Date.now());
   return merged;
 }
 
 /* ============================ TMDB 转发 ============================ */
-
-async function proxyTmdb(restPath, query, method) {
-  const key = String(process.env.TMDB_KEY || "").trim();
-  if (!key) return fail(500, "服务端还没配置 TMDB Key（环境变量 TMDB_KEY）");
-
-  if (!/^\/3\/[A-Za-z0-9._\-/]*$/.test(restPath)) return fail(400, "非法的接口路径");
-
-  const params = new URLSearchParams(query || {});
-  let url = `https://api.tmdb.org${restPath}`;
-  const headers = { accept: "application/json" };
-
-  if (key.startsWith("eyJ")) {
-    headers.authorization = `Bearer ${key}`;
-  } else {
-    params.delete("api_key");
-    params.set("api_key", key);
-  }
-
-  const qs = params.toString();
-  if (qs) url += `?${qs}`;
-
-  // api.themoviedb.org 的 DNS 在大陆被污染，直连会超时。
-  // 先用 DoH 拿真实 IP，再按 IP 连接（SNI/证书仍用真实域名）。
-  let upstream = null;
-  let text = "";
-  try {
-    upstream = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(9000) });
-    text = await upstream.text();
-  } catch {
-    try {
-      const ip = await resolveTmdbIp();
-      const res = await httpsGet(ip, "api.themoviedb.org", `${restPath}?${qs}`, {
-        accept: "application/json",
-        ...(headers.authorization ? { authorization: headers.authorization } : {}),
-      });
-      upstream = { status: res.status, headers: new Headers(res.headers) };
-      text = res.body;
-    } catch (err) {
-      return fail(502, `转发失败：${err.message}`);
-    }
-  }
-
-  return {
-    statusCode: upstream.status,
-    headers: {
-      "content-type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
-      "cache-control": "public, max-age=120",
-    },
-    body: text,
-  };
-}
 
 let tmdbIp = "";
 
@@ -300,7 +309,9 @@ function httpsGet(ip, hostname, pathWithQuery, headers) {
       (res) => {
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
-        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("end", () =>
+          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }),
+        );
       },
     );
     req.on("timeout", () => req.destroy(new Error("请求超时")));
@@ -309,60 +320,108 @@ function httpsGet(ip, hostname, pathWithQuery, headers) {
   });
 }
 
+async function proxyTmdb(restPath, query) {
+  const key = String(process.env.TMDB_KEY || "").trim();
+  if (!key) return fail(500, "服务端还没配置 TMDB Key（环境变量 TMDB_KEY）");
+  if (!/^\/3\/[A-Za-z0-9._\-/]*$/.test(restPath)) return fail(400, "非法的接口路径");
+
+  const params = new URLSearchParams(query || {});
+  const headers = { accept: "application/json" };
+  if (key.startsWith("eyJ")) {
+    headers.authorization = `Bearer ${key}`;
+  } else {
+    params.delete("api_key");
+    params.set("api_key", key);
+  }
+  const qs = params.toString();
+
+  // api.themoviedb.org 的域名在大陆被污染，备用域名 api.tmdb.org 可直连
+  let upstream = null;
+  let text = "";
+  try {
+    upstream = await fetch(`https://api.tmdb.org${restPath}${qs ? `?${qs}` : ""}`, {
+      headers,
+      signal: AbortSignal.timeout(9000),
+    });
+    text = await upstream.text();
+  } catch {
+    try {
+      const ip = await resolveTmdbIp();
+      const res = await httpsGet(ip, "api.themoviedb.org", `${restPath}?${qs}`, {
+        accept: "application/json",
+        ...(headers.authorization ? { authorization: headers.authorization } : {}),
+      });
+      upstream = { status: res.status, headers: new Headers(res.headers) };
+      text = res.body;
+    } catch (err) {
+      return fail(502, `转发失败：${err.message}`);
+    }
+  }
+
+  return {
+    statusCode: upstream.status,
+    headers: {
+      "content-type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
+      "cache-control": "public, max-age=120",
+    },
+    body: text,
+  };
+}
+
 /* ============================ 业务动作 ============================ */
 
 async function handleLogin(body) {
-  const expected = String(process.env.APP_PASSWORD || "").trim();
-  if (!expected) return fail(500, "服务端还没配置口令（环境变量 APP_PASSWORD）");
+  const accounts = loadAccounts();
+  if (!Object.keys(accounts).length) return fail(500, "服务端还没配置账号（环境变量 ACCOUNTS）");
 
-  const given = String(body.password || "").trim();
-  if (!given) return fail(400, "请输入口令");
+  const uid = normalizeUser(body.user);
+  const password = String(body.password || "");
+  if (!uid) return fail(400, "请输入用户名");
+  if (!password) return fail(400, "请输入口令");
 
-  const ok = given.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
-  if (!ok) return fail(401, "口令不对");
+  const expected = accounts[uid];
+  if (!expected || !safeEqual(password, expected)) return fail(401, "用户名或口令不对");
 
   const exp = Date.now() + TOKEN_TTL_MS;
-  return send(200, { ok: true, token: signExp(exp), exp });
+  return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid });
 }
 
 async function handlePull(token) {
-  if (!verifyToken(token)) return fail(401, "登录已过期，请重新登录");
-  const state = await readState();
-  return send(200, { ok: true, state, gistId: cachedGistId });
+  const auth = verifyToken(token);
+  if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+  const db = await readDb();
+  return send(200, { ok: true, user: auth.user, state: db.users[auth.user] || emptySlice() });
 }
 
 async function handlePush(body, token) {
-  if (!verifyToken(token)) return fail(401, "登录已过期，请重新登录");
-  const server = await readState();
-  const merged = mergeStates(server, body.state);
+  const auth = verifyToken(token);
+  if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+
+  const db = await readDb();
+  const merged = mergeSlice(db.users[auth.user] || emptySlice(), body.state);
+  db.users[auth.user] = merged;
+  db.updatedAt = Date.now();
   try {
-    await writeState(merged);
+    await writeDb(db);
   } catch (err) {
     return fail(500, `写入失败：${err.message}`);
   }
-  return send(200, { ok: true, state: merged, gistId: cachedGistId });
+  return send(200, { ok: true, user: auth.user, state: merged });
 }
-
-/* ============================ 入口 ============================ */
 
 function health() {
   return send(200, {
     ok: true,
     service: "cinelog-api",
     env: ENV_ID,
+    accounts: Object.keys(loadAccounts()).length,
     hasKey: Boolean(process.env.TMDB_KEY),
-    hasPassword: Boolean(process.env.APP_PASSWORD),
     hasGist: Boolean(cachedGistId),
   });
 }
 
-/**
- * 说明：HTTP 网关会把请求体直接当作 event 传进函数（不是标准的
- * httpMethod/path/body 结构），所以所有动作都走 POST + JSON body：
- *   { action: "login" | "pull" | "push" | "tmdb" | "ping", ... }
- * 同时兼容标准 HTTP 事件结构，方便以后换成别的网关。
- */
+/* ============================ 入口 ============================ */
+
 exports.main = async (event) => {
   const evt = event && typeof event === "object" ? event : {};
   const httpMethod = String(evt.httpMethod || "").toUpperCase();
@@ -378,15 +437,14 @@ exports.main = async (event) => {
   } else if (evt.body && typeof evt.body === "object") {
     body = evt.body;
   } else if (!evt.httpMethod) {
-    body = evt; // 网关把 body 直接当 event
+    body = evt; // 网关把请求体直接当 event
   }
-
   if (!body || typeof body !== "object") body = {};
 
   try {
     if (!body.action) return health();
-
     const token = tokenFrom(evt, body);
+
     switch (body.action) {
       case "ping":
         return health();
@@ -396,9 +454,11 @@ exports.main = async (event) => {
         return await handlePull(token);
       case "push":
         return await handlePush(body, token);
-      case "tmdb":
-        if (!verifyToken(token)) return fail(401, "登录已过期，请重新登录");
-        return await proxyTmdb(String(body.path || "/3/configuration"), body.query || {}, "GET");
+      case "tmdb": {
+        const auth = verifyToken(token);
+        if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+        return await proxyTmdb(String(body.path || "/3/configuration"), body.query || {});
+      }
       default:
         return fail(400, "未知的 action");
     }

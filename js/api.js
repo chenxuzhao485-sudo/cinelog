@@ -4,7 +4,7 @@
  * 云函数地址见 config.js；口令只存在服务端，前端拿不到 TMDB Key。
  */
 
-import { API_BASE, TOKEN_KEY } from "./config.js";
+import { API_BASE, TOKEN_KEY, USER_KEY } from "./config.js";
 
 export class ApiError extends Error {
   constructor(message, { status = 0, auth = false } = {}) {
@@ -12,6 +12,22 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.auth = auth;
+  }
+}
+
+export function getUser() {
+  try {
+    return localStorage.getItem(USER_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setUser(user) {
+  try {
+    localStorage.setItem(USER_KEY, user);
+  } catch {
+    /* ignore */
   }
 }
 
@@ -34,6 +50,7 @@ export function setToken(token) {
 export function clearToken() {
   try {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
   } catch {
     /* ignore */
   }
@@ -69,10 +86,13 @@ async function call(payload, { retryAuth = true } = {}) {
   return json;
 }
 
-/** 口令登录，成功后 token 自动保存 */
-export async function login(password) {
-  const json = await call({ action: "login", password });
-  if (json?.token) setToken(json.token);
+/** 用户名 + 口令登录，成功后 token 自动保存 */
+export async function login(user, password) {
+  const json = await call({ action: "login", user, password });
+  if (json?.token) {
+    setToken(json.token);
+    setUser(json.user || user);
+  }
   return json;
 }
 

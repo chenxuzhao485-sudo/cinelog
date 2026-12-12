@@ -18,19 +18,30 @@
   <form class="gate__card" id="gateForm" autocomplete="on">
     <div class="gate__mark" aria-hidden="true">🎬</div>
     <h1 class="gate__title">影迹</h1>
-    <p class="gate__sub">输入共享口令，和大家一起刷片</p>
+    <p class="gate__sub">登录后就是你自己的一份片库</p>
+    <input
+      class="input gate__input"
+      id="gateUser"
+      type="text"
+      placeholder="用户名"
+      aria-label="用户名"
+      autocomplete="username"
+      autocapitalize="none"
+      spellcheck="false"
+      required
+    />
     <input
       class="input gate__input"
       id="gatePassword"
       type="password"
-      placeholder="共享口令"
-      aria-label="共享口令"
+      placeholder="口令"
+      aria-label="口令"
       autocomplete="current-password"
       required
     />
     <button class="btn btn--primary gate__submit" id="gateSubmit" type="submit">进入</button>
     <p class="gate__err" id="gateErr" role="alert"></p>
-    <p class="gate__tip">数据存在共享服务器上，用同一口令登录即可看到同一份片库。</p>
+    <p class="gate__tip">账号由站长分配。数据存在云端，换设备登录同一个账号就能接着刷。</p>
   </form>
 </div>
 

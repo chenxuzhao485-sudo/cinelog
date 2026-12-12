@@ -51,14 +51,20 @@ export class Store {
     this.listeners = new Set();
   }
 
-  load() {
-    this.state = normalizeState(storage.get(LS_KEY, null));
+  /** namespace：按用户名分开存，换人登录不会串数据 */
+  load(namespace = "") {
+    this.ns = String(namespace || "").trim();
+    this.state = normalizeState(storage.get(this.lsKey(), null));
     return this.state;
+  }
+
+  lsKey() {
+    return this.ns ? `${LS_KEY}:${this.ns}` : LS_KEY;
   }
 
   save() {
     this.state.updatedAt = Date.now();
-    storage.set(LS_KEY, this.state);
+    storage.set(this.lsKey(), this.state);
     this.emit();
   }
 
@@ -267,7 +273,7 @@ export class Store {
 
   markSynced(at = Date.now()) {
     this.state.lastSyncAt = at;
-    storage.set(LS_KEY, this.state);
+    storage.set(this.lsKey(), this.state);
     this.emit();
   }
 }

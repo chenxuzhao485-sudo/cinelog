@@ -1,0 +1,297 @@
+/* 个人数据层：片库 / 评分 / 追剧进度 / 设置
+ * 持久化：localStorage 为主，可导出/导入 JSON，也可与私有 Gist 同步（见 sync.js）
+ */
+
+import { storage } from "./util.js";
+
+const LS_KEY = "cinelog.state.v2";
+const VERSION = 2;
+
+export const STATUS = { watched: "watched", wish: "wish", skipped: "skipped" };
+
+export function emptyState() {
+  return {
+    version: VERSION,
+    settings: {
+      tmdbKey: "",
+      baseUrl: "",
+      proxySecret: "",
+      ghToken: "",
+      gistId: "",
+      autoSync: false,
+      lang: "zh-CN",
+      onboarded: false,
+    },
+    items: {},
+    updatedAt: 0,
+    lastSyncAt: 0,
+  };
+}
+
+/** TMDB 详情 → 推荐用的特征（同时让片库离线也能算推荐） */
+export function featuresOf(details) {
+  if (!details) return null;
+  return {
+    genres: (details.genreIds || []).slice(0, 8),
+    keywords: (details.keywords || []).slice(0, 10).map((k) => k.id),
+    keywordNames: (details.keywords || []).slice(0, 10).map((k) => k.name),
+    people: (details.cast || []).slice(0, 10).map((p) => p.id),
+    peopleNames: (details.cast || []).slice(0, 10).map((p) => p.name),
+    director: [...new Set([...(details.creators || []), ...(details.crewDir || [])].map((p) => p.id))],
+    directorNames: [...new Set([...(details.creators || []), ...(details.crewDir || [])].map((p) => p.name))],
+    decade: details.year ? `${Math.floor(details.year / 10) * 10}s` : "",
+  };
+}
+
+export class Store {
+  constructor() {
+    this.state = emptyState();
+    this.listeners = new Set();
+  }
+
+  load() {
+    this.state = normalizeState(storage.get(LS_KEY, null));
+    return this.state;
+  }
+
+  save() {
+    this.state.updatedAt = Date.now();
+    storage.set(LS_KEY, this.state);
+    this.emit();
+  }
+
+  emit() {
+    for (const fn of this.listeners) {
+      try {
+        fn(this.state);
+      } catch (err) {
+        console.error("[store] listener error", err);
+      }
+    }
+  }
+
+  on(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  get settings() {
+    return this.state.settings;
+  }
+
+  updateSettings(patch) {
+    Object.assign(this.state.settings, patch);
+    this.save();
+  }
+
+  get(key) {
+    return this.state.items[key] || null;
+  }
+
+  has(key) {
+    return Boolean(this.state.items[key]);
+  }
+
+  all() {
+    return Object.values(this.state.items);
+  }
+
+  byStatus(status) {
+    return this.all().filter((e) => e.status === status);
+  }
+
+  watched() {
+    return this.all().filter((e) => e.status === STATUS.watched);
+  }
+
+  tastingEntries() {
+    // 看过的一定参与画像；想看的权重低一些（在 reco.entryWeight 里处理）
+    return this.all().filter((e) => e.status === STATUS.watched || e.status === STATUS.wish);
+  }
+
+  /** 标记状态；重复点同一状态视为取消 */
+  toggle(item, status) {
+    const existing = this.get(item.key);
+    if (existing) {
+      if (existing.status === status) {
+        this.remove(item.key);
+        return null;
+      }
+      existing.status = status;
+      existing.updatedAt = Date.now();
+      if (status === STATUS.watched && !existing.watchedAt) existing.watchedAt = Date.now();
+      if (status !== STATUS.watched) existing.watchedAt = 0;
+      if (item.features && !existing.features) existing.features = item.features;
+      this.save();
+      return existing;
+    }
+    const now = Date.now();
+    const entry = {
+      key: item.key,
+      type: item.type,
+      id: item.id,
+      title: item.title || "未命名",
+      original: item.original || "",
+      year: item.year || 0,
+      poster: item.poster || "",
+      vote: item.vote || 0,
+      status,
+      rating: 0,
+      note: "",
+      favorite: false,
+      progress: null,
+      features: item.features || null,
+      addedAt: now,
+      watchedAt: status === STATUS.watched ? now : 0,
+      updatedAt: now,
+    };
+    this.state.items[item.key] = entry;
+    this.save();
+    return entry;
+  }
+
+  update(key, patch) {
+    const entry = this.get(key);
+    if (!entry) return null;
+    Object.assign(entry, patch, { updatedAt: Date.now() });
+    if (patch.status === STATUS.watched && !entry.watchedAt) entry.watchedAt = Date.now();
+    this.save();
+    return entry;
+  }
+
+  attachFeatures(key, features) {
+    const entry = this.get(key);
+    if (!entry || entry.features || !features) return entry;
+    entry.features = features;
+    entry.updatedAt = Date.now();
+    this.save();
+    return entry;
+  }
+
+  remove(key) {
+    if (!(key in this.state.items)) return false;
+    delete this.state.items[key];
+    this.save();
+    return true;
+  }
+
+  clearSkipped() {
+    let n = 0;
+    for (const [key, entry] of Object.entries(this.state.items)) {
+      if (entry.status === STATUS.skipped) {
+        delete this.state.items[key];
+        n += 1;
+      }
+    }
+    if (n) this.save();
+    return n;
+  }
+
+  clearAll() {
+    this.state.items = {};
+    this.save();
+  }
+
+  counts() {
+    const all = this.all();
+    const watched = all.filter((e) => e.status === STATUS.watched);
+    const wish = all.filter((e) => e.status === STATUS.wish);
+    const skipped = all.filter((e) => e.status === STATUS.skipped);
+    const inProgress = watched.filter((e) => e.type === "tv" && e.progress && e.progress.episode > 0);
+    const rated = watched.filter((e) => e.rating > 0);
+    const avg = rated.length ? rated.reduce((s, e) => s + e.rating, 0) / rated.length : 0;
+    const genreCount = new Map();
+    for (const e of watched) {
+      for (const g of e.features?.genres || []) genreCount.set(g, (genreCount.get(g) || 0) + 1);
+    }
+    return {
+      watched: watched.length,
+      wish: wish.length,
+      skipped: skipped.length,
+      inProgress: inProgress.length,
+      rated: rated.length,
+      avgRating: Math.round(avg * 10) / 10,
+      genres: [...genreCount.entries()].sort((a, b) => b[1] - a[1]),
+    };
+  }
+
+  exportState() {
+    return JSON.parse(JSON.stringify(this.state));
+  }
+
+  importState(data, { mode = "merge" } = {}) {
+    const incoming = normalizeState(data);
+    if (mode === "replace") {
+      this.state = { ...incoming, settings: { ...this.state.settings } };
+      this.save();
+      return this.state;
+    }
+    this.merge(incoming);
+    return this.state;
+  }
+
+  /** 合并：同一条目取 updatedAt 更新的一份 */
+  merge(remote) {
+    const incoming = normalizeState(remote);
+    const before = Object.keys(this.state.items).length;
+    for (const [key, entry] of Object.entries(incoming.items)) {
+      const mine = this.state.items[key];
+      if (!mine || (entry.updatedAt || 0) > (mine.updatedAt || 0)) this.state.items[key] = entry;
+    }
+    this.state.updatedAt = Math.max(this.state.updatedAt || 0, incoming.updatedAt || 0);
+    this.save();
+    return Object.keys(this.state.items).length !== before;
+  }
+
+  markSynced(at = Date.now()) {
+    this.state.lastSyncAt = at;
+    storage.set(LS_KEY, this.state);
+    this.emit();
+  }
+}
+
+function normalizeState(raw) {
+  const base = emptyState();
+  if (!raw || typeof raw !== "object") return base;
+
+  const state = {
+    version: VERSION,
+    settings: { ...base.settings, ...(raw.settings || {}) },
+    items: {},
+    updatedAt: Number(raw.updatedAt) || 0,
+    lastSyncAt: Number(raw.lastSyncAt) || 0,
+  };
+
+  const items = raw.items && typeof raw.items === "object" ? raw.items : {};
+  for (const [key, entry] of Object.entries(items)) {
+    if (!entry || typeof entry !== "object" || !entry.key || !entry.type || !entry.id) continue;
+    const status = [STATUS.watched, STATUS.wish, STATUS.skipped].includes(entry.status)
+      ? entry.status
+      : STATUS.watched;
+    state.items[key] = {
+      key: entry.key,
+      type: entry.type === "tv" ? "tv" : "movie",
+      id: entry.id,
+      title: String(entry.title || "未命名"),
+      original: String(entry.original || ""),
+      year: Number(entry.year) || 0,
+      poster: String(entry.poster || ""),
+      vote: Number(entry.vote) || 0,
+      status,
+      rating: Math.min(10, Math.max(0, Number(entry.rating) || 0)),
+      note: String(entry.note || "").slice(0, 5000),
+      favorite: Boolean(entry.favorite),
+      progress:
+        entry.progress && typeof entry.progress === "object"
+          ? { season: Number(entry.progress.season) || 0, episode: Number(entry.progress.episode) || 0 }
+          : null,
+      features: entry.features && typeof entry.features === "object" ? entry.features : null,
+      addedAt: Number(entry.addedAt) || Date.now(),
+      watchedAt: Number(entry.watchedAt) || 0,
+      updatedAt: Number(entry.updatedAt) || 0,
+    };
+  }
+  return state;
+}
+
+export const store = new Store();

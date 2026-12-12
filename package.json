@@ -1,0 +1,14 @@
+{
+  "name": "cinelog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "刷片式电影推荐 · 零服务器、零构建、零费用",
+  "scripts": {
+    "dev": "python -m http.server 5173",
+    "serve": "npx --yes serve . -l 5173",
+    "test": "node tests/reco.test.mjs && node tests/feed.test.mjs"
+  },
+  "keywords": ["movies", "recommendation", "tmdb", "github-pages"],
+  "license": "MIT"
+}

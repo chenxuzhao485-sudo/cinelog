@@ -1,0 +1,370 @@
+/* 渲染层：刷片卡片、海报墙卡片、详情弹窗、演员页、统计、Toast */
+
+import { escapeHtml, fmtNum } from "./util.js";
+import { img } from "./tmdb.js";
+
+const ICON = { movie: "🎬", tv: "📺" };
+
+const metaJoin = (parts) =>
+  parts.filter(Boolean).join('<span class="dot">·</span>');
+
+function runtimeLabel(item) {
+  if (item.type === "tv") {
+    const seasons = item.seasons ? `${item.seasons} 季` : "";
+    const episodes = item.episodes ? `${item.episodes} 集` : "";
+    return [seasons, episodes].filter(Boolean).join(" ");
+  }
+  if (!item.runtime) return "";
+  return `${item.runtime} 分钟`;
+}
+
+function genreNamesOf(item, genreName) {
+  const ids = item.genreIds || (item.genres || []).map((g) => g.id);
+  return ids.map((id) => genreName?.[id] || (item.genres || []).find((g) => g.id === id)?.name).filter(Boolean);
+}
+
+/* ---------------- 刷片卡片 ---------------- */
+
+export function feedCardHtml(card, { genreName = {} } = {}) {
+  const item = card.item;
+  const genres = genreNamesOf(item, genreName);
+  const kicker = [item.type === "tv" ? "剧集" : "电影", item.year || "", runtimeLabel(item)]
+    .filter(Boolean)
+    .join(" · ");
+
+  const meta = metaJoin([
+    item.vote ? `<span class="score-pill">★ ${item.vote.toFixed(1)}</span>` : "",
+    item.votes ? `${fmtNum(item.votes)} 人评` : "",
+    ...genres.slice(0, 3).map((g) => `<span class="chip chip--static">${escapeHtml(g)}</span>`),
+  ]);
+
+  const reasons = (card.reasons || [])
+    .map((r) => `<span class="reason">${escapeHtml(r)}</span>`)
+    .join("");
+
+  return `
+<article class="feed-card" data-key="${escapeHtml(item.key)}" data-act="detail">
+  <div class="feed-card__bg">
+    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}" alt="" loading="lazy" />` : ""}
+  </div>
+  <div class="feed-card__inner">
+    <div class="feed-card__poster">
+      ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" loading="lazy" onerror="this.style.opacity=0" />` : ""}
+    </div>
+    <div class="feed-card__info">
+      <div class="feed-card__kicker">${escapeHtml(kicker)}</div>
+      <h2 class="feed-card__title">${escapeHtml(item.title)}</h2>
+      ${item.original && item.original !== item.title ? `<div class="feed-card__orig">${escapeHtml(item.original)}</div>` : ""}
+      <div class="feed-card__meta">${meta}</div>
+      ${reasons ? `<div class="feed-card__reasons">${reasons}</div>` : ""}
+      ${item.overview ? `<p class="feed-card__overview">${escapeHtml(item.overview)}</p>` : ""}
+    </div>
+  </div>
+  <div class="feed-card__actions">
+    <button class="act-btn act-btn--skip" data-act="skip" type="button">跳过</button>
+    <button class="act-btn act-btn--wish" data-act="wish" type="button">想看</button>
+    <button class="act-btn act-btn--watched" data-act="watched" type="button">看过</button>
+    <button class="act-btn act-btn--detail" data-act="detail" type="button">详情</button>
+  </div>
+</article>`.trim();
+}
+
+/* ---------------- 海报墙卡片 ---------------- */
+
+export function gridCardHtml(item, { entry = null, genreName = {} } = {}) {
+  const badges = [];
+  if (entry?.status === "watched") badges.push('<span class="badge badge--watched">已看</span>');
+  if (entry?.status === "wish") badges.push('<span class="badge badge--wish">想看</span>');
+  if (entry?.type === "tv" && entry?.progress?.episode > 0) {
+    badges.push(`<span class="badge badge--progress">S${entry.progress.season}E${entry.progress.episode}</span>`);
+  }
+  if (entry?.rating > 0) badges.push(`<span class="badge badge--score">${entry.rating} 分</span>`);
+
+  const genres = genreNamesOf(item, genreName);
+  const meta = metaJoin([
+    item.year ? String(item.year) : "",
+    `<span>${ICON[item.type] || ""}</span>`,
+    item.vote ? `<span class="score-pill">★ ${item.vote.toFixed(1)}</span>` : "",
+    genres[0] ? escapeHtml(genres[0]) : "",
+  ]);
+
+  return `
+<article class="card" data-act="open" data-key="${escapeHtml(item.key)}" tabindex="0"
+         role="button" aria-label="${escapeHtml(item.title)} 详情">
+  <div class="card__poster">
+    <div class="card__noposter">暂无海报</div>
+    ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" loading="lazy" onerror="this.classList.add('broken')" />` : ""}
+    <div class="card__badges">${badges.join("")}</div>
+    <div class="card__actions">
+      <button class="mini-btn" data-act="watched" data-on="${entry?.status === "watched" ? 1 : 0}" type="button">已看</button>
+      <button class="mini-btn" data-act="wish" data-on="${entry?.status === "wish" ? 1 : 0}" type="button">想看</button>
+    </div>
+  </div>
+  <div class="card__body">
+    <div class="card__title">${escapeHtml(item.title)}</div>
+    <div class="card__meta">${meta}</div>
+  </div>
+</article>`.trim();
+}
+
+export function skeletonCards(count = 10) {
+  return Array.from({ length: count }, () => '<div class="skeleton skeleton--card"></div>').join("");
+}
+
+/* ---------------- 详情弹窗 ---------------- */
+
+export function detailHtml(details, entry, { genreName = {} } = {}) {
+  const genres = (details.genres || []).map((g) => g.name).filter(Boolean);
+  const meta = metaJoin([
+    details.year ? String(details.year) : "",
+    runtimeLabel(details) ? escapeHtml(runtimeLabel(details)) : "",
+    details.vote ? `<span class="score-pill">★ ${details.vote.toFixed(1)}</span>` : "",
+    details.votes ? `${fmtNum(details.votes)} 人评` : "",
+    details.status ? escapeHtml(details.status) : "",
+  ]);
+
+  const status = entry?.status || "";
+  const rating = entry?.rating || 0;
+  const progress = entry?.progress || { season: 1, episode: 0 };
+
+  const links = [
+    details.imdb
+      ? `<a class="btn btn--small btn--ghost" href="https://www.imdb.com/title/${escapeHtml(details.imdb)}" target="_blank" rel="noopener">IMDb</a>`
+      : "",
+    details.trailer
+      ? `<a class="btn btn--small btn--ghost" href="https://www.youtube.com/watch?v=${escapeHtml(details.trailer.key)}" target="_blank" rel="noopener">预告片</a>`
+      : "",
+    `<a class="btn btn--small btn--ghost" href="https://www.themoviedb.org/${details.type}/${details.id}" target="_blank" rel="noopener">TMDB</a>`,
+  ]
+    .filter(Boolean)
+    .join("");
+
+  return `
+<div class="detail">
+  <div class="detail__hero">
+    <div class="detail__backdrop">
+      ${details.backdrop ? `<img src="${escapeHtml(img.backdrop(details.backdrop, "w1280"))}" alt="" />` : ""}
+    </div>
+    <div class="detail__head">
+      <div class="detail__poster">
+        ${details.poster ? `<img src="${escapeHtml(img.poster(details.poster, "w342"))}" alt="${escapeHtml(details.title)} 海报" />` : ""}
+      </div>
+      <div class="detail__titles">
+        <h2>${escapeHtml(details.title)}</h2>
+        ${details.original && details.original !== details.title ? `<div class="detail__orig">${escapeHtml(details.original)}</div>` : ""}
+        <div class="detail__metaline">${meta}</div>
+        <div class="row" style="margin-top:4px">${genres
+          .slice(0, 5)
+          .map((g) => `<span class="chip chip--static">${escapeHtml(g)}</span>`)
+          .join("")}</div>
+        <div class="row" style="margin-top:8px">${links}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="detail__body">
+    <div class="mylog" data-log="${escapeHtml(details.key)}">
+      <div class="mylog__row">
+        <span class="mylog__label">标记</span>
+        <button class="mini-btn" data-status="watched" data-on="${status === "watched" ? 1 : 0}" type="button">看过</button>
+        <button class="mini-btn" data-status="wish" data-on="${status === "wish" ? 1 : 0}" type="button">想看</button>
+        <button class="mini-btn" data-status="skipped" data-on="${status === "skipped" ? 1 : 0}" type="button">没兴趣</button>
+        ${status ? '<button class="mini-btn" data-status="clear" type="button">清除</button>' : ""}
+      </div>
+
+      <div class="mylog__row">
+        <span class="mylog__label">评分</span>
+        <input class="rating-range" type="range" min="0" max="10" step="1" value="${rating}" data-rating />
+        <span class="rating-num" data-rating-num>${rating > 0 ? `${rating} 分` : "未评"}</span>
+      </div>
+
+      ${
+        details.type === "tv"
+          ? `<div class="mylog__row">
+        <span class="mylog__label">进度</span>
+        <span style="font-size:13px;color:var(--muted-2)">看到第</span>
+        <input class="input" type="number" min="1" max="${details.seasons || 30}" value="${progress.season || 1}" data-season />
+        <span style="font-size:13px;color:var(--muted-2)">季 第</span>
+        <input class="input" type="number" min="0" max="200" value="${progress.episode || 0}" data-episode />
+        <span style="font-size:13px;color:var(--muted-2)">集（共 ${details.seasons || "?"} 季 ${details.episodes || "?"} 集）</span>
+      </div>`
+          : ""
+      }
+
+      <details>
+        <summary style="font-size:12.5px;color:var(--muted-2);cursor:pointer">备注（可选，不公开）</summary>
+        <textarea data-note placeholder="写点什么，比如为什么想看 / 在哪看的…">${escapeHtml(entry?.note || "")}</textarea>
+      </details>
+    </div>
+
+    ${details.tagline ? `<p class="detail__orig" style="margin:0">“${escapeHtml(details.tagline)}”</p>` : ""}
+    ${details.overview ? `<p class="overview">${escapeHtml(details.overview)}</p>` : '<p class="overview" style="color:var(--muted-2)">暂无简介。</p>'}
+
+    ${castHtml(details.cast)}
+    ${crewHtml(details.creators, details.crewDir)}
+    ${miniListHtml(details.recommendations, "看过这部的人还看了")}
+    ${miniListHtml(details.similar, "相似作品")}
+  </div>
+</div>`;
+}
+
+export function castHtml(list) {
+  if (!list?.length) return "";
+  return `
+  <div class="detail__section">
+    <h3>主演</h3>
+    <div class="cast">
+      ${list
+        .slice(0, 16)
+        .map(
+          (p) => `
+        <div class="cast__item" data-person="${p.id}" role="button" tabindex="0">
+          ${
+            p.profile
+              ? `<img class="cast__photo" src="${escapeHtml(img.profile(p.profile, "w185"))}" alt="${escapeHtml(p.name)}" loading="lazy" onerror="this.style.visibility='hidden'" />`
+              : '<div class="cast__photo"></div>'
+          }
+          <div class="cast__name">${escapeHtml(p.name)}</div>
+          <div class="cast__role">${escapeHtml(p.character || "")}</div>
+        </div>`,
+        )
+        .join("")}
+    </div>
+  </div>`;
+}
+
+export function crewHtml(creators, crew) {
+  const people = [...(creators || []), ...(crew || [])].filter(
+    (p, i, arr) => p.id && arr.findIndex((x) => x.id === p.id) === i,
+  );
+  if (!people.length) return "";
+  return `
+  <div class="detail__section">
+    <h3>主创</h3>
+    <div class="row">
+      ${people
+        .slice(0, 8)
+        .map(
+          (p) =>
+            `<button class="chip" data-person="${p.id}" type="button">${escapeHtml(p.name)}${
+              p.job ? ` <span style="opacity:.55">· ${escapeHtml(p.job)}</span>` : ""
+            }</button>`,
+        )
+        .join("")}
+    </div>
+  </div>`;
+}
+
+export function miniListHtml(items, title) {
+  if (!items?.length) return "";
+  return `
+  <div class="detail__section">
+    <h3>${escapeHtml(title)}</h3>
+    <div class="similar">
+      ${items
+        .slice(0, 12)
+        .map(
+          (it) => `
+        <div class="mini-poster" data-open="${escapeHtml(it.key)}" role="button" tabindex="0">
+          ${
+            it.poster
+              ? `<img src="${escapeHtml(img.poster(it.poster, "w185"))}" alt="${escapeHtml(it.title)}" loading="lazy" />`
+              : '<div class="mini-ph"></div>'
+          }
+          <span>${escapeHtml(it.title)}</span>
+        </div>`,
+        )
+        .join("")}
+    </div>
+  </div>`;
+}
+
+export function personHeadHtml(person, count = 0) {
+  const sub = [
+    person.dept ? ({ Acting: "演员", Directing: "导演", Writing: "编剧", Production: "制片" }[person.dept] || person.dept) : "",
+    person.birthday ? `${person.birthday} 生` : "",
+    person.place || "",
+    count ? `${count} 部作品` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return `
+  <div class="person-head__photo-wrap">
+    ${
+      person.profile
+        ? `<img class="person-head__photo" src="${escapeHtml(img.profile(person.profile, "w185"))}" alt="${escapeHtml(person.name)}" />`
+        : '<div class="person-head__photo"></div>'
+    }
+  </div>
+  <div class="person-head__meta">
+    <div class="person-head__name">${escapeHtml(person.name)}</div>
+    <div class="person-head__sub">${escapeHtml(sub)}</div>
+  </div>`;
+}
+
+export function statsHtml(counts, genreName = {}) {
+  const top = counts.genres
+    .slice(0, 2)
+    .map(([id, n]) => `${genreName[id] || `#${id}`} ${n}`)
+    .join(" · ");
+  const cells = [
+    { num: counts.watched, label: "看过" },
+    { num: counts.wish, label: "想看" },
+    { num: counts.inProgress, label: "追剧中" },
+    { num: counts.rated ? counts.avgRating.toFixed(1) : "—", label: "平均评分" },
+    { num: top || "—", label: "偏好类型" },
+  ];
+  return cells
+    .map(
+      (c) =>
+        `<div class="stat"><div class="stat__num">${escapeHtml(String(c.num))}</div><div class="stat__label">${escapeHtml(c.label)}</div></div>`,
+    )
+    .join("");
+}
+
+/* ---------------- 通用 ---------------- */
+
+let toastTimer = 0;
+export function toast(message, tone = "info") {
+  const box = document.getElementById("toasts");
+  if (!box) return;
+  const node = document.createElement("div");
+  node.className = "toast";
+  node.dataset.tone = tone;
+  node.textContent = message;
+  box.appendChild(node);
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    node.style.transition = "opacity .25s";
+    node.style.opacity = "0";
+    window.setTimeout(() => node.remove(), 260);
+  }, 3000);
+}
+
+export function openModal(html) {
+  const modal = document.getElementById("modal");
+  const box = modal?.querySelector(".modal__box");
+  if (!modal || !box) return;
+  box.innerHTML = html;
+  modal.hidden = false;
+  document.body.style.overflow = "hidden";
+  box.scrollTop = 0;
+  box.querySelector("button, input, select, textarea, a[href]")?.focus({ preventScroll: true });
+}
+
+export function closeModal() {
+  const modal = document.getElementById("modal");
+  if (!modal) return;
+  modal.hidden = true;
+  document.body.style.overflow = "";
+  const box = modal.querySelector(".modal__box");
+  if (box) box.innerHTML = "";
+}
+
+export function isModalOpen() {
+  const modal = document.getElementById("modal");
+  return Boolean(modal && !modal.hidden);
+}
+
+export { escapeHtml, fmtNum };

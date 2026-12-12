@@ -1,0 +1,378 @@
+/* TMDB 数据层：检索 / 详情 / 演员 / 分类 / 推荐
+ *
+ * 网络说明（重要）：
+ *   api.themoviedb.org 在中国大陆通常不可直连，本项目把接口地址做成可配置的
+ *   baseURL，默认官方地址，推荐填自己部署的 Cloudflare Worker 转发地址，
+ *   例如 https://xxx.workers.dev/3（见 worker/tmdb-proxy.js）。
+ *   海报图片走 image.tmdb.org，国内一般可直连，无需代理。
+ */
+
+import { looksLikeBearer } from "./util.js";
+
+export const DEFAULT_BASE = "https://api.themoviedb.org/3";
+const IMAGE = "https://image.tmdb.org/t/p";
+
+export const img = {
+  poster: (path, size = "w342") => (path ? `${IMAGE}/${size}${path}` : ""),
+  backdrop: (path, size = "w780") => (path ? `${IMAGE}/${size}${path}` : ""),
+  profile: (path, size = "w185") => (path ? `${IMAGE}/${size}${path}` : ""),
+};
+
+export class TmdbError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.name = "TmdbError";
+    this.status = status;
+  }
+}
+
+const STATUS_HINT = {
+  401: "TMDB 拒绝了请求：API Key / 读令牌无效，或类型填错了（v3 是 32 位 Key，v4 是 eyJ 开头）。",
+  404: "TMDB 找不到这个条目，可能已下架。",
+  429: "请求太频繁被限流，等十几秒再试。",
+};
+
+function normalizeBase(base) {
+  const raw = String(base || "").trim().replace(/\/+$/, "");
+  if (!raw) return DEFAULT_BASE;
+  if (!/^https?:\/\//i.test(raw)) return `https://${raw}`;
+  return raw;
+}
+
+function yearFrom(raw) {
+  const y = Number(String(raw?.release_date || raw?.first_air_date || "").slice(0, 4));
+  return Number.isFinite(y) && y > 1800 ? y : 0;
+}
+
+export function normalizeItem(raw, type) {
+  if (!raw || !raw.id) return null;
+  const isTv = type === "tv";
+  return {
+    key: `${type}:${raw.id}`,
+    type,
+    id: raw.id,
+    title: raw.title || raw.name || raw.original_title || raw.original_name || "未命名",
+    original: raw.original_title || raw.original_name || "",
+    year: yearFrom(raw),
+    poster: raw.poster_path || "",
+    backdrop: raw.backdrop_path || "",
+    overview: raw.overview || "",
+    vote: Math.round((Number(raw.vote_average) || 0) * 10) / 10,
+    votes: Number(raw.vote_count) || 0,
+    popularity: Number(raw.popularity) || 0,
+    genreIds: Array.isArray(raw.genre_ids) ? raw.genre_ids.slice() : (raw.genres || []).map((g) => g.id),
+    mediaLabel: isTv ? "剧集" : "电影",
+  };
+}
+
+export function normalizeDetails(raw, type) {
+  const isTv = type === "tv";
+  const credits = raw.aggregate_credits || raw.credits || {};
+  const cast = (credits.cast || []).slice(0, 30).map((p) => ({
+    id: p.id,
+    name: p.name,
+    character: (p.roles && p.roles[0] && p.roles[0].character) || p.character || "",
+    profile: p.profile_path || "",
+  }));
+
+  const crew = (raw.credits && raw.credits.crew) || [];
+  const creators = isTv
+    ? (raw.created_by || []).map((p) => ({ id: p.id, name: p.name, job: "Creator", profile: p.profile_path || "" }))
+    : crew
+        .filter((p) => p.job === "Director")
+        .map((p) => ({ id: p.id, name: p.name, job: "Director", profile: p.profile_path || "" }));
+
+  const keywordsRaw = raw.keywords || {};
+  const keywords = (keywordsRaw.keywords || keywordsRaw.results || []).map((k) => ({ id: k.id, name: k.name }));
+
+  const videos = ((raw.videos && raw.videos.results) || []).filter((v) => v.site === "YouTube");
+  const trailer =
+    videos.find((v) => v.type === "Trailer" && v.official) ||
+    videos.find((v) => v.type === "Trailer") ||
+    videos.find((v) => v.type === "Teaser") ||
+    null;
+
+  const genres = (raw.genres || []).map((g) => ({ id: g.id, name: g.name }));
+
+  return {
+    key: `${type}:${raw.id}`,
+    type,
+    id: raw.id,
+    title: raw.title || raw.name || "未命名",
+    original: raw.original_title || raw.original_name || "",
+    year: yearFrom(raw),
+    date: raw.release_date || raw.first_air_date || "",
+    poster: raw.poster_path || "",
+    backdrop: raw.backdrop_path || "",
+    overview: raw.overview || "",
+    tagline: raw.tagline || "",
+    vote: Math.round((Number(raw.vote_average) || 0) * 10) / 10,
+    votes: Number(raw.vote_count) || 0,
+    popularity: Number(raw.popularity) || 0,
+    genres,
+    genreIds: genres.map((g) => g.id),
+    keywords,
+    cast,
+    creators,
+    crewDir: crew
+      .filter((p) => ["Director", "Writer", "Screenplay", "Creator"].includes(p.job))
+      .slice(0, 10)
+      .map((p) => ({ id: p.id, name: p.name, job: p.job, profile: p.profile_path || "" })),
+    runtime: Number(raw.runtime) || 0,
+    seasons: Number(raw.number_of_seasons) || 0,
+    episodes: Number(raw.number_of_episodes) || 0,
+    status: raw.status || "",
+    imdb: raw.imdb_id || (raw.external_ids && raw.external_ids.imdb_id) || "",
+    trailer: trailer ? { key: trailer.key, name: trailer.name || "预告片" } : null,
+    networks: (raw.networks || []).map((n) => n.name),
+    recommendations: ((raw.recommendations && raw.recommendations.results) || [])
+      .map((r) => normalizeItem(r, type))
+      .filter(Boolean),
+    similar: ((raw.similar && raw.similar.results) || []).map((r) => normalizeItem(r, type)).filter(Boolean),
+  };
+}
+
+export class Tmdb {
+  constructor(key = "", { base = DEFAULT_BASE, secret = "", lang = "zh-CN" } = {}) {
+    this.key = String(key || "").trim();
+    this.base = normalizeBase(base);
+    this.secret = String(secret || "").trim();
+    this.lang = lang || "zh-CN";
+    this.cache = new Map();
+    this.active = 0;
+    this.maxParallel = 5;
+    this.waiters = [];
+  }
+
+  get configured() {
+    return this.key.length > 0;
+  }
+
+  configure({ key, base, secret, lang } = {}) {
+    if (key !== undefined) this.key = String(key || "").trim();
+    if (base !== undefined) this.base = normalizeBase(base);
+    if (secret !== undefined) this.secret = String(secret || "").trim();
+    if (lang !== undefined) this.lang = lang || "zh-CN";
+    this.cache.clear();
+  }
+
+  async _limited(task) {
+    while (this.active >= this.maxParallel) await new Promise((r) => this.waiters.push(r));
+    this.active += 1;
+    try {
+      return await task();
+    } finally {
+      this.active -= 1;
+      const next = this.waiters.shift();
+      if (next) next();
+    }
+  }
+
+  async get(path, params = {}, { ttl = 10 * 60 * 1000, force = false } = {}) {
+    if (!this.configured) throw new TmdbError("还没填 TMDB 凭据，点右上角 ⚙️ 配置。", 0);
+
+    const search = new URLSearchParams({ language: this.lang });
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0)) continue;
+      search.set(k, Array.isArray(v) ? v.join(",") : String(v));
+    }
+    const bearer = looksLikeBearer(this.key);
+    if (!bearer) search.set("api_key", this.key);
+
+    const url = `${this.base}${path}?${search.toString()}`;
+    const hit = this.cache.get(url);
+    if (!force && hit && Date.now() - hit.t < ttl) return hit.v;
+
+    const data = await this._limited(async () => {
+      let res;
+      try {
+        res = await fetch(url, {
+          headers: {
+            Accept: "application/json",
+            ...(bearer ? { Authorization: `Bearer ${this.key}` } : {}),
+            ...(this.secret ? { "x-proxy-secret": this.secret } : {}),
+          },
+        });
+      } catch (err) {
+        throw new TmdbError(
+          `连不上接口地址 ${this.base}：可能被墙、离线，或代理地址填错了。（${err.message}）`,
+          0,
+        );
+      }
+      if (!res.ok) {
+        let detail = "";
+        try {
+          detail = (await res.json())?.status_message || "";
+        } catch {
+          /* ignore */
+        }
+        const hint = STATUS_HINT[res.status] || `接口返回 HTTP ${res.status}。`;
+        throw new TmdbError(detail ? `${hint}（${detail}）` : hint, res.status);
+      }
+      try {
+        return await res.json();
+      } catch {
+        throw new TmdbError("接口返回了无法解析的内容（可能被网关拦截成 HTML）。", res.status);
+      }
+    });
+
+    this.cache.set(url, { t: Date.now(), v: data });
+    if (this.cache.size > 600) this.cache.delete(this.cache.keys().next().value);
+    return data;
+  }
+
+  /** 测试连接：能拿到 /configuration 即可 */
+  async ping() {
+    const t0 = performance.now();
+    const data = await this.get("/configuration", {}, { ttl: 0, force: true });
+    const ms = Math.round(performance.now() - t0);
+    return { ok: Boolean(data?.images), ms };
+  }
+
+  async genres() {
+    const cached = readGenreCache();
+    if (cached) return cached;
+    const [movie, tv] = await Promise.all([
+      this.get("/genre/movie/list", {}, { ttl: 7 * 24 * 3600 * 1000 }),
+      this.get("/genre/tv/list", {}, { ttl: 7 * 24 * 3600 * 1000 }),
+    ]);
+    const next = {
+      movie: (movie.genres || []).map((g) => ({ id: g.id, name: g.name })),
+      tv: (tv.genres || []).map((g) => ({ id: g.id, name: g.name })),
+    };
+    writeGenreCache(next);
+    return next;
+  }
+
+  async search(query, { type = "multi", page = 1 } = {}) {
+    const q = String(query || "").trim();
+    if (!q) return { items: [], page: 1, totalPages: 0, total: 0 };
+    const path = type === "multi" ? "/search/multi" : `/search/${type}`;
+    const data = await this.get(path, { query: q, page, include_adult: false }, { ttl: 5 * 60 * 1000 });
+    const items = (data.results || [])
+      .map((r) => {
+        const t = r.media_type === "tv" ? "tv" : r.media_type === "movie" ? "movie" : type;
+        if (t !== "movie" && t !== "tv") return null;
+        return normalizeItem(r, t);
+      })
+      .filter(Boolean);
+    return { items, page: data.page || page, totalPages: data.total_pages || 0, total: data.total_results || 0 };
+  }
+
+  async discover({ type = "movie", genreIds = [], yearFrom = "", yearTo = "", sort = "popularity.desc", page = 1, maxVotes = 0 } = {}) {
+    const params = { page, include_adult: false, with_genres: genreIds };
+    const dateField = type === "tv" ? "first_air_date" : "primary_release_date";
+    if (yearFrom) params[`${dateField}.gte`] = `${yearFrom}-01-01`;
+    if (yearTo) params[`${dateField}.lte`] = `${yearTo}-12-31`;
+    params.sort_by = type === "tv" && sort === "primary_release_date.desc" ? "first_air_date.desc" : sort;
+    if (sort === "vote_average.desc") params["vote_count.gte"] = type === "tv" ? 80 : 150;
+    if (maxVotes) params["vote_count.lte"] = maxVotes;
+    const data = await this.get(`/discover/${type}`, params, { ttl: 5 * 60 * 1000 });
+    return {
+      items: (data.results || []).map((r) => normalizeItem(r, type)).filter(Boolean),
+      page: data.page || page,
+      totalPages: data.total_pages || 0,
+    };
+  }
+
+  async quick(kind, { page = 1 } = {}) {
+    if (kind === "trending") {
+      const data = await this.get("/trending/all/week", { page });
+      return {
+        items: (data.results || [])
+          .map((r) => normalizeItem(r, r.media_type === "tv" ? "tv" : "movie"))
+          .filter(Boolean),
+        page: data.page || 1,
+        totalPages: data.total_pages || 0,
+      };
+    }
+    if (kind === "top-movie") return this.discover({ type: "movie", sort: "vote_average.desc", page });
+    if (kind === "top-tv") return this.discover({ type: "tv", sort: "vote_average.desc", page });
+    if (kind === "now-playing") {
+      const data = await this.get("/movie/now_playing", { page });
+      return {
+        items: (data.results || []).map((r) => normalizeItem(r, "movie")).filter(Boolean),
+        page: data.page || 1,
+        totalPages: data.total_pages || 0,
+      };
+    }
+    throw new TmdbError(`未知快捷入口 ${kind}`);
+  }
+
+  async details(type, id) {
+    const append = "credits,keywords,recommendations,similar,videos,external_ids,aggregate_credits";
+    const data = await this.get(`/${type}/${id}`, { append_to_response: append }, { ttl: 60 * 60 * 1000 });
+    return normalizeDetails(data, type);
+  }
+
+  async related(type, id, mode = "recommendations", page = 1) {
+    const data = await this.get(`/${type}/${id}/${mode}`, { page }, { ttl: 30 * 60 * 1000 });
+    return {
+      items: (data.results || []).map((r) => normalizeItem(r, type)).filter(Boolean),
+      page: data.page || page,
+      totalPages: data.total_pages || 0,
+    };
+  }
+
+  async searchPerson(query) {
+    const q = String(query || "").trim();
+    if (!q) return [];
+    const data = await this.get("/search/person", { query: q, include_adult: false });
+    return (data.results || []).slice(0, 6).map((p) => ({
+      id: p.id,
+      name: p.name,
+      profile: p.profile_path || "",
+      dept: p.known_for_department || "",
+      knownFor: (p.known_for || []).map((k) => k.title || k.name).filter(Boolean).slice(0, 3),
+    }));
+  }
+
+  async person(id) {
+    const data = await this.get(`/person/${id}`, {}, { ttl: 60 * 60 * 1000 });
+    return {
+      id: data.id,
+      name: data.name || "",
+      profile: data.profile_path || "",
+      dept: data.known_for_department || "",
+      birthday: data.birthday || "",
+      place: data.place_of_birth || "",
+      bio: data.biography || "",
+    };
+  }
+
+  async personCredits(personId) {
+    const data = await this.get(`/person/${personId}/combined_credits`, {}, { ttl: 30 * 60 * 1000 });
+    const all = (data.cast || [])
+      .map((r) => normalizeItem(r, r.media_type === "tv" ? "tv" : "movie"))
+      .filter(Boolean)
+      .sort((a, b) => b.popularity - a.popularity);
+    const seen = new Set();
+    const items = [];
+    for (const item of all) {
+      if (seen.has(item.key)) continue;
+      seen.add(item.key);
+      items.push(item);
+      if (items.length >= 60) break;
+    }
+    return items;
+  }
+}
+
+function readGenreCache() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("cinelog.genres.v2") || "null");
+    if (!raw || Date.now() - (raw.t || 0) > 7 * 24 * 3600 * 1000) return null;
+    if (!Array.isArray(raw.movie) || !Array.isArray(raw.tv)) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function writeGenreCache(next) {
+  try {
+    localStorage.setItem("cinelog.genres.v2", JSON.stringify({ t: Date.now(), ...next }));
+  } catch {
+    /* ignore */
+  }
+}

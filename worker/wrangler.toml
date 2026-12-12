@@ -1,0 +1,7 @@
+name = "cinelog-tmdb-proxy"
+main = "tmdb-proxy.js"
+compatibility_date = "2026-01-01"
+
+# 可选：取消注释并填一个随机字符串，然后在应用「设置 → 代理密钥」里填同一个值
+# [vars]
+# SECRET = "换成你自己的随机串"

@@ -8,6 +8,13 @@
 <meta name="color-scheme" content="dark" />
 <meta name="theme-color" content="#0b0d12" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%AC%3C/text%3E%3C/svg%3E" />
+<script>
+  // GitHub Pages 的公网域名无法跨域调用国内 API（免费套餐不允许加安全域名），
+  // 自动跳转到国内托管域名；带 hash 一起转，保持当前页面。
+  if (location.hostname === "chenxuzhao485-sudo.github.io") {
+    location.replace("https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/" + location.hash);
+  }
+</script>
 <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>

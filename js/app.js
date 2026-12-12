@@ -666,7 +666,11 @@ async function pushNow() {
   pushing = true;
   setSyncState("busy");
   try {
-    const merged = await api.push(store.exportState());
+    // 只上传片库本体，别把本地设置（可能含旧 Key）带到共享数据里
+    const snapshot = store.exportState();
+    delete snapshot.settings;
+    delete snapshot.lastSyncAt;
+    const merged = await api.push(snapshot);
     applyingRemote = true;
     if (merged) store.applyServer(merged);
     applyingRemote = false;

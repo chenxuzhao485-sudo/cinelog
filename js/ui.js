@@ -102,11 +102,23 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
       ${item.overview ? `<p class="feed-card__overview">${escapeHtml(item.overview)}</p>` : ""}
     </div>
   </div>
-  <div class="feed-card__actions">
-    <button class="act-btn act-btn--skip" data-act="skip" type="button">跳过</button>
-    <button class="act-btn act-btn--wish" data-act="wish" type="button">想看</button>
-    <button class="act-btn act-btn--watched" data-act="watched" type="button">看过</button>
-    <button class="act-btn act-btn--detail" data-act="detail" type="button">详情</button>
+  <div class="feed-card__rail">
+    <button class="rail-btn rail-btn--wish" data-act="wish" type="button" aria-label="想看">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.3-4.6-7.3-9.8A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.3 3.2c0 5.2-7.3 9.8-7.3 9.8Z"/></svg>
+      <span>想看</span>
+    </button>
+    <button class="rail-btn rail-btn--watched" data-act="watched" type="button" aria-label="看过">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.6 4.6L19 7"/></svg>
+      <span>看过</span>
+    </button>
+    <button class="rail-btn rail-btn--skip" data-act="skip" type="button" aria-label="不想看">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      <span>不想看</span>
+    </button>
+    <button class="rail-btn rail-btn--detail" data-act="detail" type="button" aria-label="详情">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v5M12 8.1v.2"/></svg>
+      <span>详情</span>
+    </button>
   </div>
 </article>`.trim();
 }

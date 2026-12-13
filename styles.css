@@ -134,6 +134,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
   scroll-snap-type: y mandatory; scroll-behavior: smooth;
   overscroll-behavior-y: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
 }
 #feedTrack { display: contents; }
@@ -162,7 +163,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 
 .feed-card__inner {
   position: relative; width: 100%; max-width: 1040px; margin: 0 auto;
-  padding: 0 20px 4px; display: flex; gap: 20px; align-items: flex-end;
+  padding: 0 84px 4px 20px; display: flex; gap: 20px; align-items: flex-end;
 }
 .feed-card__poster {
   width: 100px; flex: 0 0 auto; aspect-ratio: 2 / 3; border-radius: 14px; overflow: hidden;
@@ -190,24 +191,41 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 
-.feed-card__actions {
-  position: relative; width: 100%; max-width: 1040px; margin: 0 auto;
-  padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
-  display: flex; gap: 10px; align-items: center;
+/* 右侧竖排操作栏 */
+.feed-card__rail {
+  position: absolute; right: 14px; bottom: calc(118px + env(safe-area-inset-bottom));
+  z-index: 3; display: flex; flex-direction: column; gap: 16px; align-items: center;
 }
-.act-btn {
-  font: inherit; font-size: 15px; font-weight: 590; cursor: pointer;
-  border: 0; border-radius: 980px; padding: 12px 22px;
-  background: rgba(118, 118, 128, 0.24); color: #fff;
-  backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
-  transition: transform var(--t) var(--ease), filter var(--t) var(--ease);
+.rail-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 0; border: 0; background: none; color: #fff; cursor: pointer;
+  font: inherit; font-size: 10.5px; font-weight: 500; letter-spacing: 0.02em;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+  transition: transform var(--t) var(--ease), opacity var(--t) var(--ease);
 }
-.act-btn:hover { filter: brightness(1.18); }
-.act-btn:active { transform: scale(0.96); }
-.act-btn--watched { background: #fff; color: #000; }
-.act-btn--wish { background: rgba(118, 118, 128, 0.34); }
-.act-btn--skip { background: transparent; color: var(--muted); padding: 12px 12px; }
-.act-btn--detail { margin-left: auto; background: transparent; color: var(--muted); padding: 12px 8px; }
+.rail-btn svg {
+  width: 46px; height: 46px; padding: 12px; border-radius: 50%;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  background: rgba(20, 20, 22, 0.5); border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
+  transition: background var(--t) var(--ease), transform var(--t) var(--ease);
+}
+.rail-btn:hover svg { background: rgba(255, 255, 255, 0.16); }
+.rail-btn:active svg { transform: scale(0.92); }
+.rail-btn--watched svg { background: #fff; border-color: transparent; color: #000; stroke-width: 2.2; }
+.feed-card.is-done .rail-btn { opacity: 0.4; pointer-events: none; }
+
+/* 滑动时的提示气泡 */
+.feed-card::after {
+  content: ""; position: absolute; top: 22px; left: 50%; transform: translateX(-50%) scale(0.9);
+  padding: 6px 15px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff;
+  background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  opacity: 0; pointer-events: none; z-index: 4; white-space: nowrap;
+  transition: opacity 0.12s linear, transform 0.12s linear;
+}
+.feed-card[data-swipe="wish"]::after { content: "想看"; opacity: var(--swipe, 0); transform: translateX(-50%) scale(1); background: rgba(10, 132, 255, 0.85); }
+.feed-card[data-swipe="skip"]::after { content: "不想看"; opacity: var(--swipe, 0); transform: translateX(-50%) scale(1); background: rgba(60, 60, 67, 0.85); }
+.feed-card.is-swiping { transition: none; will-change: transform; z-index: 2; }
 
 .feed-sentinel {
   height: 120px; display: flex; align-items: center; justify-content: center; gap: 10px;
@@ -496,11 +514,13 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   .detail__head { flex-direction: column; }
   .detail__poster { width: 100px; }
   .grid.posters { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 18px 11px; }
-  .feed-card__inner { gap: 14px; padding: 0 16px 2px; align-items: flex-end; }
-  .feed-card__poster { width: 84px; }
-  .feed-card__actions { padding: 14px 14px calc(16px + env(safe-area-inset-bottom)); gap: 8px; }
-  .act-btn { padding: 11px 16px; font-size: 14px; }
-  .act-btn--detail { margin-left: auto; padding: 11px 4px; }
+  .feed-card__inner { gap: 12px; padding: 0 14px 14px; align-items: flex-end; padding-right: 74px; }
+  .feed-card__poster { width: 76px; border-radius: 10px; }
+  .feed-card__title { font-size: clamp(20px, 6.2vw, 26px); }
+  .feed-card__overview { font-size: 12.5px; -webkit-line-clamp: 2; }
+  .feed-card__rail { right: 10px; bottom: calc(96px + env(safe-area-inset-bottom)); gap: 14px; }
+  .rail-btn svg { width: 42px; height: 42px; padding: 11px; }
+  .rail-btn { font-size: 10px; }
   .feed-topbar { padding: 6px 14px; }
   .view-title { font-size: 24px; }
 }

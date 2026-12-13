@@ -19,6 +19,7 @@ import {
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
+import { initSwipe } from "./swipe.js";
 
 const tmdb = new Tmdb("server", {
   transport: (path, params) => api.tmdb(path, params),
@@ -848,6 +849,13 @@ function bindEvents() {
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
   qs("#btnPersonBack").addEventListener("click", () => setView(app.previousView || "feed"));
+
+  // 手机手势：左滑跳过 / 右滑想看 / 长按详情
+  initSwipe(qs("#feedScroller"), {
+    onSkip: (card) => markCard(card, "skipped"),
+    onWish: (card) => markCard(card, "wish"),
+    onDetail: (card) => openDetail(card.dataset.key),
+  });
 
   // 全局：卡片 / 详情的点击代理
   document.addEventListener("click", (event) => {

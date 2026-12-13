@@ -146,6 +146,7 @@ export function normalizeDetails(raw, type) {
     imdb: raw.imdb_id || (raw.external_ids && raw.external_ids.imdb_id) || "",
     trailer: trailer ? { key: trailer.key, name: trailer.name || "预告片" } : null,
     networks: (raw.networks || []).map((n) => n.name),
+    companies: (raw.production_companies || []).map((c) => c.name),
     recommendations: ((raw.recommendations && raw.recommendations.results) || [])
       .map((r) => normalizeItem(r, type))
       .filter(Boolean),

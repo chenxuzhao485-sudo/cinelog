@@ -390,6 +390,9 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .chip:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
 .chip[aria-pressed="true"] { background: var(--accent-soft); color: #5fb0ff; }
 .chip--static { cursor: default; font-size: 12.5px; padding: 4px 11px; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); }
+/* 平台 / 系列徽章：和题材 chips 区分开 */
+.chip--platform { cursor: default; font-size: 11.5px; padding: 3px 10px; background: rgba(10, 132, 255, 0.16); color: #7cc0ff; }
+.chip--brand { cursor: default; font-size: 11.5px; padding: 3px 10px; font-weight: 600; background: rgba(255, 214, 10, 0.14); color: #ffd60a; }
 
 .filters {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px;

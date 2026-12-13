@@ -3,6 +3,7 @@
 import { escapeHtml, fmtNum } from "./util.js";
 import { img } from "./tmdb.js";
 import { kindLabel } from "./kind.js";
+import { brandsOf, platformsOf } from "./brands.js";
 
 const ICON = { movie: "🎬", tv: "📺" };
 
@@ -219,6 +220,14 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
           .slice(0, 5)
           .map((g) => `<span class="chip chip--static">${escapeHtml(g)}</span>`)
           .join("")}</div>
+        ${
+          platformsOf(details).length || brandsOf(details).length
+            ? `<div class="row detail__brands" style="margin-top:6px">${[
+                ...platformsOf(details).map((p) => `<span class="chip chip--platform">${escapeHtml(p)}</span>`),
+                ...brandsOf(details).map((b) => `<span class="chip chip--brand">${escapeHtml(b)}</span>`),
+              ].join("")}</div>`
+            : ""
+        }
         <div class="row" style="margin-top:8px">${links}</div>
       </div>
     </div>

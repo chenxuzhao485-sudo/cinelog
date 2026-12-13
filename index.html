@@ -19,7 +19,10 @@
 <style>
   /* 口味星系：整屏铺满、锁死不滚动，标题浮在画面上（只作用于这个视图） */
   main:has(#view-taste:not([hidden])) { padding: 0; max-width: none; }
+  html:has(#view-taste:not([hidden])),
   body:has(#view-taste:not([hidden])) { overflow: hidden; }
+  /* 沉浸页不显示页脚声明，归属信息在右上角的隐私说明里 */
+  body:has(#view-taste:not([hidden])) .footer { display: none; }
   #view-taste {
     position: relative;
     height: calc(100dvh - var(--topbar-h));

@@ -179,7 +179,7 @@ export class FeedEngine {
           ...c,
           score: jitter(c.score ?? 0),
         }));
-        const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.35 });
+        const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.2 });
         const merged = interleave(quickPicked, explorePicked);
         for (const card of merged) this.shown.add(card.item.key);
         this.remember(merged);
@@ -223,7 +223,7 @@ export class FeedEngine {
       // 详情全挂了也不能给用户一个空页面：退回按类型打分
       const basePool = refined.length ? refined : this.cardsFromCoarse(coarse, taste, names);
       const pool = this.demoteRecent(basePool).map((c) => ({ ...c, score: jitter(c.score ?? 0) }));
-      const mainPicked = diverseSelect(pool, { limit: mainCount, penalty: 0.35 });
+      const mainPicked = diverseSelect(pool, { limit: mainCount, penalty: 0.2 });
       const picked = interleave(mainPicked, explorePicked);
       for (const card of picked) this.shown.add(card.item.key);
       this.remember(picked);
@@ -369,6 +369,7 @@ export class FeedEngine {
 
   /** 候选池：冷启动走榜单；有口味则「相似推荐 + 类型发现」并发拉 */
   async collect(taste) {
+    const topGenresList = taste.samples ? topGenres(taste, 3) : [];
     const excludeShown = new Set(this.shown);
     const library = new Set();
     for (const entry of this.store.all()) library.add(entry.key);
@@ -384,21 +385,27 @@ export class FeedEngine {
       ]);
       buckets.push(...trending.items, ...topMovie.items, ...topTv.items);
     } else {
-      // 种子：随机挑 3 部看过的拉「推荐」，第一个再补一份「相似」
-      const seeds = pickSeeds(this.store.tastingEntries(), 3);
+      // 主路线：按口味前 5 的类型取片（这是用户最容易感知的「懂我」）
+      const top = topGenresList;
+      // 每个类型翻两页，但页号随机——固定页会让所有人每次看到同一批片
+      const discoverList = top.flatMap((g) => {
+        const p1 = pickPage();
+        let p2 = pickPage();
+        if (p2 === p1) p2 = p1 > 1 ? p1 - 1 : p1 + 1;
+        const p3 = p1 + 2 <= 12 ? p1 + 2 : 1;
+        return [p1, p2, p3].flatMap((page) => [
+          { type: "movie", genreIds: [g.id], sort: "popularity.desc", page },
+          { type: "tv", genreIds: [g.id], sort: "popularity.desc", page },
+        ]);
+      });
+
+      // 辅助路线：标记还很少时，用「看过的片」的推荐来暖场；
+      // 标记多了就不需要，否则会被随机种子的推荐带跑偏
+      const seeds = taste.samples >= 15 ? [] : pickSeeds(this.store.tastingEntries(), 2);
       const relatedList = seeds.map((s) => ({ type: s.type, id: s.id, mode: "recommendations" }));
-      if (seeds[0]) relatedList.push({ type: seeds[0].type, id: seeds[0].id, mode: "similar" });
 
-      // 类型发现：口味前 3 的类型，电影 + 剧集各一份，压低热度找小众
-      const top = topGenres(taste, 3);
-      const discoverList = top.flatMap((g) => [
-        { type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500, page: pickPage() },
-        { type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500, page: pickPage() },
-      ]);
-
-      // 一次往返全拿回来
       const [related, discovered] = await Promise.all([
-        this.safe(() => this.tmdb.relatedBatch(relatedList), []),
+        relatedList.length ? this.safe(() => this.tmdb.relatedBatch(relatedList), []) : Promise.resolve([]),
         this.safe(() => this.tmdb.discoverBatch(discoverList), []),
       ]);
       buckets.push(...related, ...discovered);
@@ -419,8 +426,8 @@ export class FeedEngine {
       buckets.filter((item) => {
         if (!item || !item.key) return false;
         if (exclude.has(item.key)) return false;
-        if ((item.votes || 0) < 20) return false; // 过滤没人看过的条目
-        if ((item.vote || 0) > 0 && item.vote < 5.8) return false; // 过滤烂片
+        if ((item.votes || 0) < 150) return false; // 票太少的不可靠
+        if ((item.vote || 0) > 0 && item.vote < 6.5) return false; // 过滤评价低的
         return true;
       }),
     );
@@ -434,6 +441,24 @@ export class FeedEngine {
 
     let out = byKind(list);
 
+    // 只留「属于你爱看的类型」的片（探索位另算，不受此限）
+    const favIds = new Set(topGenresList.map((g) => String(g.id)));
+    if (favIds.size) {
+      out = out.filter((x) => {
+        const ids = (x.genreIds || []).map(String);
+        return ids.some((id) => favIds.has(id));
+      });
+    }
+
+    if (typeof window !== "undefined") {
+      window.__feedDiag = {
+        top: topGenresList.map((g) => `${g.id}:${g.name || ""}`),
+        raw: list.length,
+        afterKind: byKind(list).length,
+        afterFav: out.length,
+      };
+    }
+
     // 这个范围刷完了（候选全被 shown 排除）→ 允许重复，但绝不推片库里已有的
     if (!out.length) {
       const again = dedupe(
@@ -445,8 +470,14 @@ export class FeedEngine {
           return true;
         }),
       );
-      out = byKind(again);
-      if (out.length) this.shown.clear(); // 新一轮，从头标记
+      const againKind = byKind(again);
+      // 兜底也必须是你爱看的类型，否则宁可空着让下面的通用兜底处理
+      out = favIds.size
+        ? againKind.filter((x) => {
+            const ids = (x.genreIds || []).map(String);
+            return ids.some((id) => favIds.has(id));
+          })
+        : againKind;
     }
 
     // 还是空（这个范围的候选本来就不多）→ 直接按范围拉一批热门，保证有片可刷
@@ -458,7 +489,8 @@ export class FeedEngine {
             () =>
               this.tmdb.discover({
                 type,
-                genreIds: kind === "anime" ? [16] : [],
+                genreIds:
+                  kind === "anime" ? [16] : topGenresList.length ? [topGenresList[0].id] : [],
                 keyword: kind === "anime" ? 210024 : "",
                 sort: "popularity.desc",
                 page: pickPage(),

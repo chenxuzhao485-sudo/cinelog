@@ -29,7 +29,7 @@ export const BLEND = {
  *   - 打分不再看相似度，而是看「新鲜度 + 质量 + 小众」
  */
 export const EXPLORE = {
-  ratio: 1 / 3, // 一批里约三分之一是探索位
+  ratio: 1 / 6, // 一批里约六分之一是探索位（原来是 1/3，跑偏太明显）
   blend: { quality: 0.45, novelty: 0.35, niche: 0.2 },
   maxBatchVotes: 8000, // 探索位也别推超级爆款
 };

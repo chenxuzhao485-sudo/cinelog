@@ -419,7 +419,8 @@ async function runSearch({ reset = false, more = false } = {}) {
   try {
     let res;
     if (s.q.trim()) {
-      res = await tmdb.search(s.q.trim(), { type: s.type === "multi" ? "multi" : s.type, page: s.page });
+      // 搜关键词时不吃类型/地区/语言/年份的筛选：搜的是"片名"，不是"筛片单"
+      res = await tmdb.search(s.q.trim(), { type: "multi", page: s.page });
     } else {
       if (pruneGenres()) renderSearchFilters();
       const isAnime = s.type === "anime";
@@ -462,7 +463,7 @@ async function runSearch({ reset = false, more = false } = {}) {
 
     if (status) {
       status.textContent = s.items.length
-        ? `共 ${s.items.length} 条${s.q ? `与「${s.q}」相关` : "结果"}${currentGenreIds().length ? "（已按分类筛选）" : ""}`
+        ? `共 ${s.items.length} 条${s.q ? `与「${s.q}」相关（搜索已忽略筛选）` : "结果"}${!s.q && currentGenreIds().length ? "（已按分类筛选）" : ""}`
         : "没有找到，换个关键词或放宽筛选试试。";
     }
 

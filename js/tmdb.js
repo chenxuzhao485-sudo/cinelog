@@ -232,7 +232,9 @@ export class Tmdb {
           /* ignore */
         }
         const hint = STATUS_HINT[res.status] || `接口返回 HTTP ${res.status}。`;
-        throw new TmdbError(detail ? `${hint}（${detail}）` : hint, res.status);
+        // 404 时 TMDB 的原文是英文且没信息量，只用我们自己的中文提示
+        const showDetail = detail && res.status !== 404;
+        throw new TmdbError(showDetail ? `${hint}（${detail}）` : hint, res.status);
       }
       try {
         return await res.json();
@@ -272,11 +274,13 @@ export class Tmdb {
   async search(query, { type = "multi", page = 1 } = {}) {
     const q = String(query || "").trim();
     if (!q) return { items: [], page: 1, totalPages: 0, total: 0 };
-    const path = type === "multi" ? "/search/multi" : `/search/${type}`;
+    // 关键词搜索只支持 multi / movie / tv；anime 之类没有对应接口，退回 multi
+    const mode = type === "movie" || type === "tv" ? type : "multi";
+    const path = mode === "multi" ? "/search/multi" : `/search/${mode}`;
     const data = await this.get(path, { query: q, page, include_adult: false }, { ttl: 5 * 60 * 1000 });
     const items = (data.results || [])
       .map((r) => {
-        const t = r.media_type === "tv" ? "tv" : r.media_type === "movie" ? "movie" : type;
+        const t = r.media_type === "tv" ? "tv" : r.media_type === "movie" ? "movie" : mode;
         if (t !== "movie" && t !== "tv") return null;
         return normalizeItem(r, t);
       })

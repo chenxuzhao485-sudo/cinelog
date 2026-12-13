@@ -399,6 +399,21 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 /* ---------- 弹窗 ---------- */
 .modal { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; }
 .modal[hidden] { display: none; }
+.modal__close {
+  position: fixed; top: max(14px, env(safe-area-inset-top)); right: 14px; z-index: 90;
+  width: 40px; height: 40px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.14); cursor: pointer;
+  background: rgba(28, 28, 30, 0.72); color: #fff; font-size: 15px; line-height: 1;
+  backdrop-filter: blur(20px) saturate(160%); -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  transition: background var(--t) var(--ease), transform var(--t) var(--ease);
+}
+.modal__close:hover { background: rgba(60, 60, 67, 0.85); }
+.modal__close:active { transform: scale(0.92); }
+/* 宽屏时把关闭按钮贴到弹窗右上角，而不是屏幕角落 */
+@media (min-width: 1112px) {
+  .modal__close { right: calc((100vw - 1080px) / 2 + 14px); }
+}
 .modal__scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(20px) saturate(150%); -webkit-backdrop-filter: blur(20px) saturate(150%); }
 .modal__box {
   position: relative; width: min(1080px, 100%); max-height: min(92vh, 940px);

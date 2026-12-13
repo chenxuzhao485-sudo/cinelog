@@ -969,6 +969,11 @@ function bindEvents() {
     onDetail: (card) => openDetail(card.dataset.key),
   });
 
+  // Esc 关闭弹窗（桌面端顺手）
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isModalOpen()) closeModal();
+  });
+
   // 全局：卡片 / 详情的点击代理
   document.addEventListener("click", (event) => {
     const feedBtn = event.target.closest(".feed-card [data-act], .feed-card[data-act]");

@@ -30,6 +30,21 @@ const tmdb = new Tmdb("server", {
 
 const engine = new FeedEngine({ tmdb, store });
 
+// 快速模式先出卡、详情后到：把简介补到已经渲染出来的卡片上
+engine.onDetails = (key, details) => {
+  if (!details?.overview) return;
+  const card = app.feed.cards.find((c) => c.item.key === key);
+  if (card) card.item.overview = details.overview;
+  const el = document.querySelector(`.feed-card[data-key="${key}"]`);
+  if (!el || el.querySelector(".feed-card__overview")) return;
+  const info = el.querySelector(".feed-card__info");
+  if (!info) return;
+  const p = document.createElement("p");
+  p.className = "feed-card__overview";
+  p.textContent = details.overview;
+  info.appendChild(p);
+};
+
 /* 共享后端同步状态 */
 let applyingRemote = false;
 
@@ -58,6 +73,20 @@ const app = {
   person: { id: 0, from: "feed" },
   syncTimer: 0,
   taste: { graph: null, genreName: {}, backfilling: false },
+};
+
+/* 调试钩子：控制台里可以直接看引擎状态（不影响正常使用） */
+window.__CINELOG_DEBUG__ = {
+  get engine() {
+    return engine;
+  },
+  get store() {
+    return store;
+  },
+  get app() {
+    return app;
+  },
+  fill: (n = 6) => engine.fill(n),
 };
 
 /* ============================ 启动 ============================ */
@@ -147,6 +176,17 @@ function syncTabThumb() {
   thumb.style.width = `${active.offsetWidth}px`;
 }
 
+/** 让范围菜单挂在「刷片」按钮正下方 */
+function placeFeedMenu() {
+  const menu = qs("#feedKind");
+  const btn = document.querySelector('.tab[data-view="feed"]');
+  const inner = document.querySelector(".topbar__inner");
+  if (!menu || !btn || !inner || menu.hidden) return;
+  const base = inner.getBoundingClientRect();
+  const rect = btn.getBoundingClientRect();
+  menu.style.left = `${rect.left - base.left + rect.width / 2}px`;
+}
+
 function setView(name) {
   if (!["feed", "library", "search", "person", "taste"].includes(name)) name = "feed";
   if (name === "person" && app.view !== "person") app.person.from = app.view;
@@ -154,6 +194,12 @@ function setView(name) {
   for (const el of qsa(".view")) el.hidden = el.id !== `view-${name}`;
   for (const tab of qsa(".tab")) tab.setAttribute("aria-selected", String(tab.dataset.view === name));
   syncTabThumb();
+
+  const kindMenu = qs("#feedKind");
+  if (kindMenu) {
+    kindMenu.hidden = name !== "feed";
+    if (name === "feed") requestAnimationFrame(placeFeedMenu);
+  }
 
   if (name === "library") renderLibrary();
   if (name === "taste") ensureTaste();
@@ -164,12 +210,15 @@ function setView(name) {
 
 /* ============================ 刷片 ============================ */
 
-async function refreshFeed(initial = false) {
-  if (app.feed.loading) return;
+let feedGen = 0;
+
+async function refreshFeed(initial = false, { force = false } = {}) {
+  if (app.feed.loading && !force) return;
   if (initial) app.feed.exhausted = false;
   if (app.feed.exhausted && !initial) return;
 
   app.feed.loading = true;
+  const gen = ++feedGen; // 每次刷新递增，旧的返回结果直接丢弃
   const track = qs("#feedTrack");
   const sentinel = qs("#feedSentinel");
 
@@ -185,6 +234,7 @@ async function refreshFeed(initial = false) {
 
   try {
     const cards = await engine.fill(6, { quick: initial });
+    if (gen !== feedGen) return; // 期间又切了范围 / 点了换一批
     if (initial) track.innerHTML = "";
 
     if (!cards.length) {
@@ -281,8 +331,7 @@ function markCard(el, status) {
   el.style.opacity = "0.35";
   for (const btn of qsa("button", el)) btn.disabled = true;
 
-  const labels = { watched: "已标记看过", wish: "已加入想看", skipped: "已标记没兴趣" };
-  toast(result ? labels[status] : "已从片库移除", result ? "ok" : "info");
+  // 刷片是连续动作，标记后不弹提示，免得挡住下一张
   updateFeedHint();
   scrollNext(el);
 }
@@ -1021,12 +1070,13 @@ function bindEvents() {
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
 
-  for (const seg of qsa("#feedKind .seg")) {
+  for (const seg of qsa("#feedKind .kind-opt")) {
     seg.addEventListener("click", () => {
-      for (const other of qsa("#feedKind .seg")) other.setAttribute("aria-pressed", "false");
+      for (const other of qsa("#feedKind .kind-opt")) other.setAttribute("aria-pressed", "false");
       seg.setAttribute("aria-pressed", "true");
       engine.setKind(seg.dataset.kind);
-      refreshFeed(true);
+      app.feed.exhausted = false;
+      refreshFeed(true, { force: true });
     });
   }
   qs("#btnPersonBack").addEventListener("click", () => setView(app.previousView || "feed"));
@@ -1045,8 +1095,21 @@ function bindEvents() {
 
   // 导航滑块要跟着字号/宽度变化重新对齐
   window.addEventListener("resize", syncTabThumb);
+  window.addEventListener("resize", placeFeedMenu);
   window.addEventListener("load", syncTabThumb);
-  document.fonts?.ready?.then(syncTabThumb).catch(() => {});
+  window.addEventListener("load", placeFeedMenu);
+  document.fonts?.ready?.then(() => {
+    syncTabThumb();
+    placeFeedMenu();
+  }).catch(() => {});
+
+  // 首屏：默认就在刷片页，范围菜单要直接挂出来
+  setTimeout(() => {
+    const menu = qs("#feedKind");
+    if (menu) menu.hidden = app.view !== "feed";
+    syncTabThumb();
+    placeFeedMenu();
+  }, 60);
 
   // 全局：卡片 / 详情的点击代理
   document.addEventListener("click", (event) => {
@@ -1081,10 +1144,6 @@ function bindEvents() {
       const status = mini.dataset.act === "wish" ? "wish" : "watched";
       const item = { ...base, key, features: entry?.features || base.features || null };
       const result = store.toggle(item, status);
-      toast(
-        result ? (status === "wish" ? "已加入想看" : "已标记看过") : "已从片库移除",
-        result ? "ok" : "info",
-      );
 
       // 列表页标记的条目还没有演员/关键词，后台补一次，推荐才准
       if (result && status === "watched" && !result.features) {
@@ -1291,6 +1350,20 @@ function escapeHtmlText(value) {
 }
 
 const escapeAttr = (value) => escapeHtmlText(value).replaceAll("\n", "&#10;");
+
+/* 调试钩子：控制台里可以直接看引擎状态（不影响正常使用） */
+window.__CINELOG_DEBUG__ = {
+  get engine() {
+    return engine;
+  },
+  get store() {
+    return store;
+  },
+  get app() {
+    return app;
+  },
+  fill: (n = 6) => engine.fill(n),
+};
 
 /* ============================ 启动 ============================ */
 

@@ -117,10 +117,12 @@ async function init() {
 /** 已登录：拉共享片库 → 进入主界面 */
 async function startShared() {
   hideGate();
+  updateRoleBadge();
 
   // 先用本地缓存立刻渲染，云端数据在后台拉，不挡首屏
   const syncing = (async () => {
     setSyncState("busy");
+    updateRoleBadge();
     try {
       const remote = await api.pull();
       if (remote) {
@@ -1181,6 +1183,34 @@ async function openUserList() {
   </div>
 </div>`);
 }
+/** 顶栏的账号级别徽章 */
+function updateRoleBadge() {
+  const el = qs("#roleBadge");
+  if (!el) return;
+  if (!api.getUser()) {
+    el.hidden = true;
+    return;
+  }
+  const role = api.getRole();
+  const q = api.getQuota() || {};
+  const used = q.count || 0;
+  const limit = q.limit || 200;
+
+  el.hidden = false;
+  el.classList.toggle("is-admin", role === "admin");
+  el.classList.toggle("is-member", role === "member");
+  const text = el.querySelector(".role-badge__text");
+  if (text) {
+    text.textContent =
+      role === "admin" ? "管理员" : role === "member" ? "正式用户" : `普通用户 ${used}/${limit}`;
+  }
+  el.title =
+    role === "admin"
+      ? "管理员：可看谁注册了，不限收藏数量"
+      : role === "member"
+        ? "正式用户：不限收藏数量"
+        : `普通用户：最多收藏 ${limit} 部，填邀请码可升级`;
+}
 function roleLine() {
   const role = api.getRole();
   const q = api.getQuota() || { count: 0, limit: 0 };
@@ -1393,6 +1423,7 @@ function wireGate() {
         /* 本地缓存坏了也不要挡路 */
       }
       await startShared();
+      updateRoleBadge();
     } catch (e) {
       if (err) err.textContent = e.message || (mode === "register" ? "创建失败" : "登录失败");
     } finally {
@@ -1470,6 +1501,7 @@ function bindEvents() {
     });
   }
   qs("#btnSettings").addEventListener("click", () => openSettings());
+  qs("#roleBadge")?.addEventListener("click", () => openSettings());
   qs("#btnUserList")?.addEventListener("click", openUserList);
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
 

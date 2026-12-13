@@ -8,8 +8,8 @@
 import { spotlight } from "./api.js";
 import { img } from "./tmdb.js";
 
-const RING_SIZE = 14; // 每圈海报数
-const RADIUS = 460; // 圆环半径（px）
+const RING_SIZE = 16; // 每圈海报数
+const RADIUS = 620; // 圆环半径（px）
 
 function buildRing(list, { count, radius, duration, reverse = false }) {
   const posters = list.slice(0, count);

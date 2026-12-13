@@ -194,12 +194,11 @@
     padding: 0 2px;
   }
 </style><style>
-  /* ---------------- 登录页：环形海报 ---------------- */
+  /* ---------------- 登录页：环形海报 + 顶栏 ---------------- */
   .gate {
     position: fixed;
     inset: 0;
-    display: grid;
-    place-items: center;
+    display: block;
     overflow: hidden;
     background: #05060a;
   }
@@ -208,9 +207,9 @@
     inset: 0;
     display: grid;
     place-items: center;
-    perspective: 1100px;
-    perspective-origin: 50% 45%;
-    transform: rotateX(-7deg);
+    perspective: 1400px;
+    perspective-origin: 50% 48%;
+    transform: rotateX(-6deg);
     transform-style: preserve-3d;
   }
   .gate__ring.ring--empty {
@@ -229,15 +228,15 @@
   }
   .ring__card {
     position: absolute;
-    left: -66px;
-    top: -99px;
-    width: 132px;
-    height: 198px;
+    left: -95px;
+    top: -142px;
+    width: 190px;
+    height: 285px;
     margin: 0;
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     background: #11141c;
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
     opacity: 0.95;
     backface-visibility: hidden;
   }
@@ -254,55 +253,176 @@
   .gate__veil {
     position: absolute;
     inset: 0;
-    background: radial-gradient(
-      ellipse 62% 55% at 50% 46%,
-      rgba(5, 6, 10, 0.82) 0%,
-      rgba(5, 6, 10, 0.55) 45%,
-      rgba(5, 6, 10, 0.9) 100%
-    );
+    background:
+      radial-gradient(ellipse 60% 50% at 50% 46%, rgba(5, 6, 10, 0.72) 0%, rgba(5, 6, 10, 0.35) 55%, rgba(5, 6, 10, 0.92) 100%),
+      linear-gradient(180deg, rgba(5, 6, 10, 0.9) 0%, transparent 22%, transparent 72%, rgba(5, 6, 10, 0.95) 100%);
     pointer-events: none;
   }
-  .gate__hero {
-    position: relative;
-    z-index: 2;
-    text-align: center;
-    max-width: 520px;
-    padding: 36px 40px 32px;
-    border-radius: 22px;
-    background: rgba(6, 8, 14, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
-    backdrop-filter: blur(14px) saturate(120%);
-  }
-  .gate__desc {
-    margin: 14px 0 26px;
-    color: #aab3c5;
-    font-size: 15px;
-    line-height: 1.75;
-  }
-  .gate__actions {
+
+  /* 顶部：左品牌 / 右登录注册 */
+  .gate__nav {
+    position: absolute;
+    z-index: 4;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 64px;
     display: flex;
-    gap: 12px;
-    justify-content: center;
-    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 28px;
   }
-  .gate__actions .btn {
-    min-width: 132px;
-    height: 44px;
+  .gate__brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #f2f5fb;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .gate__brandmark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #ff7a9c, #e8477e 55%, #7b3dff);
+    box-shadow: 0 6px 18px rgba(232, 71, 126, 0.35);
+  }
+  .gate__auth {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .gate__auth-btn {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e9eefb;
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .gate__auth-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .gate__auth-btn--primary {
+    background: #f3f5fa;
+    border-color: #f3f5fa;
+    color: #0b0d13;
+    font-weight: 600;
+  }
+  .gate__auth-btn--primary:hover {
+    background: #fff;
+  }
+  .gate__avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #9aa6bb;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  /* 中间：一句引导语 */
+  .gate__hero {
+    position: absolute;
+    z-index: 3;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    pointer-events: none;
+  }
+  .gate__lead {
+    margin: 0;
+    font-size: clamp(22px, 3vw, 34px);
+    font-weight: 600;
+    color: #f6f8fd;
+    text-shadow: 0 6px 30px rgba(0, 0, 0, 0.8);
+    letter-spacing: 0.04em;
+  }
+
+  /* 底部：标语 + 声明 */
+  .gate__foot {
+    position: absolute;
+    z-index: 3;
+    left: 0;
+    right: 0;
+    bottom: 26px;
+    text-align: center;
+    padding: 0 24px;
+  }
+  .gate__slogan {
+    margin: 0 0 8px;
     font-size: 15px;
+    color: #c9d2e2;
+    letter-spacing: 0.12em;
   }
-  .gate__hint {
-    margin: 18px 0 0;
+  .gate__legal {
+    margin: 0;
     font-size: 12px;
     color: #6c788c;
   }
+
   .gate__card {
-    position: relative;
-    z-index: 3;
+    position: absolute;
+    z-index: 5;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(360px, 92vw);
+    padding: 28px;
+    border-radius: 18px;
+    background: rgba(8, 10, 16, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 40px 90px rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(18px);
   }
   @media (prefers-reduced-motion: reduce) {
     .ring { animation: none; }
+  }</style><style>
+  /* 账号级别徽章（顶栏右侧） */
+  .role-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #c9d3e6;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
   }
+  .role-badge:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .role-badge__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #7d89a0;
+  }
+  .role-badge.is-admin {
+    color: #ffd9a0;
+    border-color: rgba(255, 190, 92, 0.45);
+    background: rgba(255, 170, 60, 0.12);
+  }
+  .role-badge.is-admin .role-badge__dot { background: #ffb648; }
+  .role-badge.is-member {
+    color: #a9e0ff;
+    border-color: rgba(90, 180, 255, 0.4);
+    background: rgba(70, 150, 255, 0.12);
+  }
+  .role-badge.is-member .role-badge__dot { background: #4ea7ff; }
 </style></head>
 <body>
 <a class="skip-link" href="#main">跳到主内容</a>
@@ -312,23 +432,35 @@
   <div class="gate__ring" id="gateRing" aria-hidden="true"></div>
   <div class="gate__veil" aria-hidden="true"></div>
 
-  <main class="gate__hero" id="gateHero">
-    <div class="gate__mark" aria-hidden="true"></div>
-    <h1 class="gate__title">影迹</h1>
-    <p class="gate__sub">下一部，不用找</p>
-    <p class="gate__desc">
-      像刷短视频一样挑片：左滑跳过、右滑想看。<br />
-      看过的越多，推荐越懂你。
-    </p>
-    <div class="gate__actions">
-      <button class="btn btn--primary" id="gateLoginBtn" type="button">立即登录</button>
-      <button class="btn" id="gateRegisterBtn" type="button">注册</button>
+  <header class="gate__nav">
+    <div class="gate__brand">
+      <span class="gate__brandmark" aria-hidden="true"></span>
+      <span class="gate__brandtext">影迹</span>
     </div>
-    <p class="gate__hint">私人小站，账号也可找站长开通</p>
+
+    <div class="gate__auth">
+      <button class="gate__auth-btn" id="gateRegisterBtn" type="button">注册</button>
+      <button class="gate__auth-btn gate__auth-btn--primary" id="gateLoginBtn" type="button">登录</button>
+      <span class="gate__avatar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5z" />
+        </svg>
+      </span>
+    </div>
+  </header>
+
+  <main class="gate__hero" id="gateHero">
+    <p class="gate__lead">像刷短视频一样挑片</p>
   </main>
 
+  <footer class="gate__foot">
+    <p class="gate__slogan">下一部，不用找</p>
+    <p class="gate__legal">
+      数据来自 TMDB / AniList，不提供任何片源；影片版权归各权利人所有 · 仅供个人使用
+    </p>
+  </footer>
+
   <form class="gate__card" id="gateForm" autocomplete="on" hidden>
-    <div class="gate__mark" aria-hidden="true"></div>
     <h1 class="gate__title">影迹</h1>
     <p class="gate__sub">下一部，不用找</p>
     <input
@@ -355,7 +487,7 @@
       class="input gate__input"
       id="gateInvite"
       type="text"
-      placeholder="邀请码（选填）"
+      placeholder="邀请码（选填，可升级为正式用户）"
       aria-label="邀请码"
       autocapitalize="none"
       spellcheck="false"
@@ -368,7 +500,6 @@
   </form>
 </div>
 
-<header class="topbar">
   <div class="topbar__inner">
     <a class="brand" href="#/feed" aria-label="影迹 首页">
       <span class="brand__mark" aria-hidden="true"></span>
@@ -392,6 +523,10 @@
     </div>
 
     <div class="topbar__actions">
+      <button class="role-badge" id="roleBadge" type="button" title="点击查看账号级别" hidden>
+        <span class="role-badge__dot" aria-hidden="true"></span>
+        <span class="role-badge__text">普通用户</span>
+      </button>
       <span class="sync-dot" id="syncDot" title="数据同步状态" aria-label="数据同步状态"></span>
       <button class="icon-btn" id="btnPrivacy" title="隐私说明" aria-label="隐私说明">🔒</button>
       <button class="icon-btn" id="btnSettings" title="设置" aria-label="设置">⚙️</button>

@@ -65,6 +65,8 @@ function enableDrag(host, rings) {
     velocity = 0;
     lastX = event.clientX;
     lastT = performance.now();
+    // 记下按在哪张海报上：capture 之后 dblclick 的 target 就只剩 host 了
+    host.__pressedCard = event.target.closest?.(".ring__card") || null;
     host.classList.add("is-dragging");
     host.setPointerCapture?.(event.pointerId);
   });
@@ -131,8 +133,16 @@ function wireExplore(host) {
   if (!gate) return;
 
   host.addEventListener("dblclick", (event) => {
-    const card = event.target.closest(".ring__card");
-    if (card) enterExplore(gate, card);
+    // 拖动时 host 抓了 pointer capture，事件的 target 会变成 host，
+    // 所以除了 closest，还要按坐标做一次命中测试
+    const hit =
+      event.target.closest?.(".ring__card") ||
+      host.__pressedCard ||
+      document
+        .elementsFromPoint(event.clientX, event.clientY)
+        .map((el) => el.closest?.(".ring__card"))
+        .find(Boolean);
+    if (hit) enterExplore(gate, hit);
   });
 
   document.getElementById("gateExploreBtn")?.addEventListener("click", () => {

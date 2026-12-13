@@ -835,6 +835,11 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
+/* 首帧防闪：还没判定登录状态时，别把刷片页先画出来 */
+body.is-booting.no-session .topbar,
+body.is-booting.no-session #main,
+body.is-booting.no-session .footer { visibility: hidden; }
+
 /* 双击海报：只剩选中的那张，飞到左边，右侧展开登录 */
 .gate__feature {
   position: absolute; z-index: 6;

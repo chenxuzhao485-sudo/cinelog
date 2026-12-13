@@ -1358,6 +1358,7 @@ function showGate(message = "") {
   const gate = qs("#gate");
   if (!gate) return;
   gate.hidden = false;
+  document.body.classList.remove("is-booting");
   document.body.classList.add("is-gated");
   const err = qs("#gateErr");
   if (err) err.textContent = message;
@@ -1370,6 +1371,7 @@ function showGate(message = "") {
 function hideGate() {
   const gate = qs("#gate");
   if (gate) gate.hidden = true;
+  document.body.classList.remove("is-booting");
   document.body.classList.remove("is-gated");
 }
 
@@ -1911,4 +1913,12 @@ window.__CINELOG_DEBUG__ = {
 
 /* ============================ 启动 ============================ */
 
-init();
+init()
+  .catch((err) => {
+    console.error("[boot]", err);
+    showGate("启动失败，请刷新重试");
+  })
+  .finally(() => {
+    // 兜底：无论走到哪条分支，首帧的遮罩都要撤掉
+    document.body.classList.remove("is-booting");
+  });

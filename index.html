@@ -21,7 +21,19 @@
   <link rel="icon" type="image/png" href="/assets/icon/logo-v2.png" />
   <link rel="apple-touch-icon" href="/assets/icon/logo-v2.png" />
 </head>
-<body>
+<body class="is-booting">
+<script>
+  // 首帧判一次：有 token 直接亮主界面，没有就先藏起来等登录门，
+  // 免得硬刷新时先闪一下刷片页
+  (function () {
+    try {
+      var token = localStorage.getItem("cinelog.token.v1");
+      document.body.classList.add(token ? "has-session" : "no-session");
+    } catch (e) {
+      document.body.classList.add("no-session");
+    }
+  })();
+</script>
 <a class="skip-link" href="#main">跳到主内容</a>
 
 <!-- ================= 登录门 ================= -->

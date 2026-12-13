@@ -37,12 +37,18 @@ export class FeedEngine {
     this.exploredGenres = new Set(); // 最近探索过的类型，避免连着推同一个
     this.allGenres = []; // 全量类型表，供探索选型
     this.onDetails = null; // (key, details) => void，详情到手后通知外部回填
+    this.tags = []; // 口味标签（权重方式，不做硬筛选）
     this.busy = false;
     this.kind = "all"; // all | movie | tv | anime
   }
 
   reset() {
     this.shown.clear();
+  }
+
+  /** 设置口味标签（多选），下一批开始生效 */
+  setTags(ids) {
+    this.tags = Array.isArray(ids) ? ids.slice() : [];
   }
 
   /** 切换刷片范围；换了范围就当新的一轮，已刷记录清空 */

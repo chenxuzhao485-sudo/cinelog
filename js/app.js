@@ -20,6 +20,7 @@ import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
 import { TasteGraph } from "./taste-graph.js";
+import { tagsForScope, resolveTagKeywords } from "./tags.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
@@ -30,6 +31,12 @@ const tmdb = new Tmdb("server", {
 });
 
 const engine = new FeedEngine({ tmdb, store });
+
+/** 口味标签：存在本地设置里，多选即加权，不做硬筛选 */
+function currentTags() {
+  const saved = store.settings.tags;
+  return Array.isArray(saved) ? saved : [];
+}
 
 // 快速模式先出卡、详情后到：把简介补到已经渲染出来的卡片上
 engine.onDetails = (key, details) => {
@@ -62,6 +69,7 @@ const app = {
     q: "",
     type: "multi",
     genre: "",
+    tags: new Set(), // 细分标签（搜索用，多选）
     country: "",
     lang: "",
     year: "",
@@ -486,7 +494,7 @@ function pruneGenres() {
   return true;
 }
 
-async function runSearch({ reset = false, more = false } = {}) {
+async function runSearch({ reset = false, more = false, page = 0 } = {}) {
   if (reset) {
     app.search.page = 1;
     app.search.items = [];
@@ -494,6 +502,12 @@ async function runSearch({ reset = false, more = false } = {}) {
     if (grid) grid.innerHTML = skeletonCards(10);
   }
   if (more) app.search.page += 1;
+  if (page > 0) {
+    app.search.page = page;
+    const grid = qs("#searchGrid");
+    if (grid) grid.innerHTML = skeletonCards(10);
+    qs("#searchGrid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   const status = qs("#searchStatus");
   const grid = qs("#searchGrid");
@@ -513,6 +527,13 @@ async function runSearch({ reset = false, more = false } = {}) {
       const isAnime = s.type === "anime";
       const selected = currentGenreIds();
       const types = s.type === "multi" || isAnime ? ["movie", "tv"] : [s.type];
+      // 细分标签 → TMDB 关键词 id（首次会查一次并缓存）
+      let keywordIds = [];
+      if (s.tags?.size) {
+        keywordIds = await resolveTagKeywords([...s.tags], (path, params) => tmdb.get(path, params));
+      }
+      const keywordParam = keywordIds.length ? keywordIds.join("|") : isAnime ? 210024 : "";
+
       const failures = [];
       const results = await Promise.all(
         types.map((t) => {
@@ -529,7 +550,7 @@ async function runSearch({ reset = false, more = false } = {}) {
               page: s.page,
               country: s.country,
               lang: s.lang,
-              keyword: isAnime ? 210024 : "",
+              keyword: keywordParam,
             })
             .catch((err) => {
               failures.push(err);
@@ -545,7 +566,7 @@ async function runSearch({ reset = false, more = false } = {}) {
       };
     }
 
-    s.items = more ? [...s.items, ...res.items] : res.items;
+    s.items = res.items;
     s.totalPages = res.totalPages || 1;
 
     if (status) {
@@ -556,8 +577,7 @@ async function runSearch({ reset = false, more = false } = {}) {
 
     renderSearchGrid();
 
-    const moreBtn = qs("#moreBtn");
-    if (moreBtn) moreBtn.hidden = s.page >= s.totalPages;
+    renderPager();
   } catch (err) {
     if (status) {
       status.classList.add("status--err");
@@ -567,6 +587,56 @@ async function runSearch({ reset = false, more = false } = {}) {
   }
 }
 
+/** 渲染搜索分页条：首页 / 上一页 / 页码 / 下一页 / 尾页 */
+function renderPager() {
+  const box = qs("#searchPager");
+  if (!box) return;
+
+  const s = app.search;
+  const total = Math.min(500, Math.max(1, s.totalPages || 1));
+  const cur = Math.min(total, Math.max(1, s.page || 1));
+
+  if (total <= 1) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+
+  const btn = (label, page, { active = false, disabled = false } = {}) =>
+    `<button class="pager__btn${active ? " is-active" : ""}" data-page="${page}" type="button"${disabled ? " disabled" : ""}>${label}</button>`;
+
+  // 当前页附近显示 5 个页码，两端尽量贴边
+  const span = 5;
+  let start = Math.max(1, cur - Math.floor(span / 2));
+  const end = Math.min(total, start + span - 1);
+  start = Math.max(1, end - span + 1);
+
+  const nums = [];
+  for (let p = start; p <= end; p += 1) {
+    nums.push(btn(String(p), p, { active: p === cur }));
+  }
+
+  box.innerHTML = [
+    btn("首页", 1, { disabled: cur === 1 }),
+    btn("上一页", cur - 1, { disabled: cur === 1 }),
+    ...nums,
+    btn("下一页", cur + 1, { disabled: cur === total }),
+    btn("尾页", total, { disabled: cur === total }),
+  ].join("");
+}
+/** 渲染搜索的细分标签（按当前类型给对应的那组） */
+function renderTagChips() {
+  const box = qs("#searchTags");
+  if (!box) return;
+  const list = tagsForScope(app.search.type);
+  box.innerHTML = list
+    .map(
+      (t) =>
+        `<button class="chip" type="button" data-tag="${t.id}" aria-pressed="${app.search.tags.has(t.id)}">${t.label}</button>`,
+    )
+    .join("");
+}
 /** 只重画结果网格（标记状态变化时用，避免重新发请求） */
 function renderSearchGrid() {
   const grid = qs("#searchGrid");
@@ -704,6 +774,66 @@ function wireDetail(details) {
 /* ============================ 口味星系 ============================ */
 
 /** 首次进入才创建画布；之后只更新数据 */
+/* ============================ 口味标签 ============================ */
+
+/** 多选口味标签：加权，不硬筛 */
+function openTagPicker() {
+  const tags = tagsForKind(engine.kind || "all");
+  const selected = new Set(currentTags());
+
+  openModal(`
+<div class="settings">
+  <h2>口味偏好</h2>
+  <p class="note">
+    多选标签会让推荐更偏向这些方向。<b>不会</b>排除其他类型——只是加权，
+    所以原来的探索位仍然会给你推没看过的东西。
+  </p>
+  <div class="row" id="tagChips" style="flex-wrap:wrap;gap:10px">
+    ${tags
+      .map(
+        (t) =>
+          `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${selected.has(t.id)}">${t.label}</button>`,
+      )
+      .join("")}
+  </div>
+  <p class="hint" id="tagHint" style="margin-top:12px"></p>
+  <div class="row" style="margin-top:16px">
+    <button class="btn btn--primary" id="btnTagSave" type="button">应用</button>
+    <button class="btn" id="btnTagClear" type="button">清空</button>
+  </div>
+</div>`);
+
+  const box = qs(".modal__box");
+  const chips = qsa("[data-tag]", box);
+  const hint = qs("#tagHint", box);
+  const refreshHint = () => {
+    const picked = chips.filter((c) => c.getAttribute("aria-pressed") === "true");
+    hint.textContent = picked.length ? `已选 ${picked.length} 个：${picked.map((c) => c.textContent).join("、")}` : "未选择任何偏好，按默认口味推荐";
+  };
+  refreshHint();
+
+  for (const chip of chips) {
+    chip.addEventListener("click", () => {
+      chip.setAttribute("aria-pressed", String(chip.getAttribute("aria-pressed") !== "true"));
+      refreshHint();
+    });
+  }
+
+  qs("#btnTagClear", box).addEventListener("click", () => {
+    for (const chip of chips) chip.setAttribute("aria-pressed", "false");
+    refreshHint();
+  });
+
+  qs("#btnTagSave", box).addEventListener("click", async () => {
+    const picked = chips.filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.dataset.tag);
+    store.updateSettings({ tags: picked });
+    engine.setTags(picked);
+    engine.reset();
+    closeModal();
+    toast(picked.length ? `已按 ${picked.length} 个口味加权` : "已清除口味偏好", "ok");
+    await refreshFeed(true, { force: true });
+  });
+}
 function ensureTaste() {
   const canvas = qs("#tasteCanvas");
   if (!canvas) return;
@@ -818,10 +948,6 @@ function settingsHtml() {
 <div class="settings">
   <div>
     <h2>设置</h2>
-    <p class="note">
-      片库存在共享服务器上：所有用同一口令登录的人看到的是同一份数据。
-      电影数据由服务器转发，不需要自己申请 TMDB Key。
-    </p>
   </div>
 
   <div class="field">
@@ -847,9 +973,7 @@ function settingsHtml() {
   </div>
   <input id="importFile" type="file" accept="application/json,.json" hidden />
 
-  <div class="note note--warn">
-    片库会同步到云端，所以「清空片库」会把所有人的都清空。操作前建议先导出备份。
-  </div>
+  <p class="hint" style="margin-top:18px;text-align:center">影迹 v${window.__CINELOG_VERSION__ || "dev"}</p>
 </div>`;
 }
 
@@ -1117,6 +1241,19 @@ function bindEvents() {
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
 
+  // 「口味」标签入口：动态插到刷片工具条里，避免改结构
+  const toolbar = qs("#btnFeedRefresh")?.parentElement;
+  if (toolbar && !qs("#btnTasteTags")) {
+    const btn = document.createElement("button");
+    btn.id = "btnTasteTags";
+    btn.type = "button";
+    btn.className = qs("#btnFeedRefresh")?.className || "btn btn--ghost btn--small";
+    btn.textContent = "口味";
+    btn.style.marginRight = "8px";
+    toolbar.insertBefore(btn, qs("#btnFeedRefresh"));
+    btn.addEventListener("click", openTagPicker);
+  }
+
   for (const seg of qsa("#feedKind .kind-opt")) {
     seg.addEventListener("click", () => {
       for (const other of qsa("#feedKind .kind-opt")) other.setAttribute("aria-pressed", "false");
@@ -1248,6 +1385,26 @@ function bindEvents() {
     setView("search");
   });
 
+  // 搜索细分标签：插在「全部/电影/剧集/动漫」下面
+  const searchSeg = qs("#searchSeg");
+  if (searchSeg && !qs("#searchTags")) {
+    const box = document.createElement("div");
+    box.id = "searchTags";
+    box.className = "genre-chips";
+    box.setAttribute("aria-label", "细分标签");
+    box.style.marginTop = "10px";
+    searchSeg.insertAdjacentElement("afterend", box);
+  }
+  renderTagChips();
+  qs("#searchTags")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-tag]");
+    if (!chip) return;
+    const id = chip.dataset.tag;
+    if (app.search.tags.has(id)) app.search.tags.delete(id);
+    else app.search.tags.add(id);
+    chip.setAttribute("aria-pressed", String(app.search.tags.has(id)));
+    runSearch({ reset: true });
+  });
   for (const seg of qsa("#searchSeg .seg")) {
     seg.addEventListener("click", () => {
       for (const other of qsa("#searchSeg .seg")) other.setAttribute("aria-pressed", "false");
@@ -1255,7 +1412,12 @@ function bindEvents() {
       app.search.type = seg.dataset.stype;
       if (app.search.type === "anime") app.search.genre = "";
       pruneGenres();
+      // 标签跟着范围走：清掉当前范围不适用的，再重画
+      for (const id of [...app.search.tags]) {
+        if (!tagsForScope(app.search.type).some((t) => t.id === id)) app.search.tags.delete(id);
+      }
       renderSearchFilters();
+      renderTagChips();
       runSearch({ reset: true });
     });
   }
@@ -1274,7 +1436,12 @@ function bindEvents() {
     runSearch({ reset: true });
   });
 
-  qs("#moreBtn").addEventListener("click", () => runSearch({ more: true }));
+  qs("#searchPager")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-page]");
+    if (!btn || btn.disabled || btn.classList.contains("is-active")) return;
+    const page = Number(btn.dataset.page);
+    if (page) runSearch({ page });
+  });
 
   // 片库
   // 原生下拉在深色页里太方正，换成玻璃浮层

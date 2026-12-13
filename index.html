@@ -94,6 +94,49 @@
     touch-action: none;
     z-index: 1;
   }
+</style><style>
+  /* 搜索分页条 */
+  .pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 24px 0 8px;
+  }
+  .pager__btn {
+    min-width: 44px;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #c9d3e6;
+    font-size: 14px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .pager__btn:hover:not(:disabled):not(.is-active) {
+    background: rgba(255, 255, 255, 0.09);
+    color: #eef2fa;
+  }
+  .pager__btn.is-active {
+    background: #e8477e;
+    border-color: #e8477e;
+    color: #fff;
+    font-weight: 600;
+    cursor: default;
+    box-shadow: 0 6px 18px rgba(232, 71, 126, 0.35);
+  }
+  .pager__btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .pager__gap {
+    color: #6c788c;
+    padding: 0 2px;
+  }
 </style></head>
 <body>
 <a class="skip-link" href="#main">跳到主内容</a>
@@ -257,7 +300,7 @@
 
     <p class="status" id="searchStatus" role="status"></p>
     <div class="grid posters" id="searchGrid"></div>
-    <div class="center"><button class="btn btn--ghost" id="moreBtn" type="button" hidden>加载更多</button></div>
+    <nav class="pager" id="searchPager" aria-label="翻页" hidden></nav>
   </section>
 
   <!-- ================= 口味星系 ================= -->

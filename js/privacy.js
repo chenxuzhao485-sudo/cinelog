@@ -31,6 +31,9 @@ export function privacyHtml() {
   <div class="divider"></div>
 
   <h3>存在哪</h3>
+  <p class="hint" style="margin-bottom:8px">
+    所有用户共用同一台服务器和同一个 TMDB Key，但<b>片库按账号隔离</b>，彼此看不到。
+  </p>
   <div class="hint">
     · 页面和接口：腾讯云开发（上海）<br />
     · 片库数据：一个私有的 GitHub Gist<br />

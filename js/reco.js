@@ -286,6 +286,78 @@ export function exploreScore(item, taste, tasteVec = tasteVector(taste)) {
     niche: Math.round(nicheOf(item) * 1000) / 1000,
   };
 }
+/* ---------------- 口味标签（方案 B：权重，不硬筛） ----------------
+ * 用户多选标签后，把标签对应的类型 / 关键词加进口味画像，
+ * 只影响打分，不会把别的片排除掉。
+ */
+
+export const TAG_GROUPS = {
+  anime: [
+    { id: "romcom", label: "恋爱喜剧", genres: [16, 10749], keywords: ["romantic comedy", "love triangle", "romance"] },
+    { id: "youth", label: "青春", genres: [16, 18], keywords: ["coming of age", "high school", "school", "teenager"] },
+    { id: "harem", label: "后宫", genres: [16], keywords: ["harem"] },
+    { id: "imouto", label: "妹妹", genres: [16], keywords: ["imouto", "sister", "siblings"] },
+    { id: "isekai", label: "异世界", genres: [16, 14], keywords: ["isekai", "another world", "parallel world"] },
+    { id: "mecha", label: "机战", genres: [16, 878], keywords: ["mecha", "robot", "giant robot"] },
+    { id: "sports", label: "运动", genres: [16], keywords: ["sports", "basketball", "baseball", "football", "volleyball"] },
+    { id: "healing", label: "治愈日常", genres: [16], keywords: ["slice of life", "iyashikei", "everyday life"] },
+    { id: "yuri", label: "百合", genres: [16], keywords: ["yuri", "girls love"] },
+    { id: "idol", label: "偶像", genres: [16], keywords: ["idol", "band", "music"] },
+  ],
+  movie: [
+    { id: "mystery", label: "悬疑", genres: [9648, 53], keywords: ["mystery", "twist", "detective"] },
+    { id: "crime", label: "犯罪", genres: [80], keywords: ["crime", "mafia", "heist"] },
+    { id: "scifi", label: "科幻", genres: [878], keywords: ["space", "future", "artificial intelligence", "time travel"] },
+    { id: "war", label: "战争", genres: [10752], keywords: ["war", "world war"] },
+    { id: "biography", label: "传记", genres: [36], keywords: ["biography", "based on true story"] },
+    { id: "music", label: "音乐", genres: [10402], keywords: ["music", "musician", "concert"] },
+  ],
+  tv: [
+    { id: "workplace", label: "职场", genres: [18], keywords: ["office", "workplace", "business"] },
+    { id: "family", label: "家庭", genres: [10751], keywords: ["family", "parenthood"] },
+    { id: "medical", label: "医疗", genres: [18], keywords: ["hospital", "doctor", "medical"] },
+    { id: "legal", label: "法律", genres: [18], keywords: ["lawyer", "court", "trial"] },
+    { id: "history", label: "历史", genres: [36, 10768], keywords: ["history", "historical", "period drama"] },
+  ],
+};
+
+/** 当前范围可用的标签；「全部」时给动漫 + 电影的常用组合 */
+export function tagsForKind(kind) {
+  if (kind === "anime") return TAG_GROUPS.anime;
+  if (kind === "movie") return TAG_GROUPS.movie;
+  if (kind === "tv") return TAG_GROUPS.tv;
+  return [...TAG_GROUPS.anime.slice(0, 6), ...TAG_GROUPS.movie.slice(0, 4)];
+}
+
+/** 把选中的标签折算成画像权重（只加分，不排除） */
+export function applyTagBoost(taste, tagIds, entries) {
+  if (!taste || !tagIds?.length) return taste;
+  const all = [...TAG_GROUPS.anime, ...TAG_GROUPS.movie, ...TAG_GROUPS.tv];
+  const chosen = all.filter((t) => tagIds.includes(t.id));
+  if (!chosen.length) return taste;
+
+  // 用自己片库里的关键词名建 名字→id 索引，避免依赖 TMDB 关键词表
+  const nameToId = new Map();
+  for (const entry of entries || []) {
+    const f = entry?.features;
+    if (!f) continue;
+    (f.keywords || []).forEach((id, i) => {
+      const name = f.keywordNames?.[i];
+      if (name) nameToId.set(String(name).toLowerCase(), id);
+    });
+  }
+
+  for (const tag of chosen) {
+    for (const gid of tag.genres || []) add(taste.genres, gid, 6);
+    for (const kw of tag.keywords || []) {
+      for (const [name, id] of nameToId) {
+        if (name.includes(kw)) add(taste.keywords, id, 3);
+      }
+    }
+  }
+  return taste;
+}
+
 /** 贪心多样化：同类型重复扣分，让一批推荐别全是同一个味道 */
 export function diverseSelect(scored, { limit = 8, penalty = 0.25 } = {}) {
   const pool = scored.slice().sort((a, b) => b.score - a.score);

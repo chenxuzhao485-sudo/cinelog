@@ -367,6 +367,28 @@ function currentGenreIds() {
   return [...app.search.genres];
 }
 
+/* 电影和剧集的分类 id 是两套：电影「动作」=28，剧集「动作冒险」=10759。
+ * 拿 28 去查 /discover/tv 必然一条都没有，所以要按类型过滤。 */
+function genreIdSet(type) {
+  const list = type === "tv" ? app.genres.tv : app.genres.movie;
+  return new Set(list.map((g) => g.id));
+}
+
+/** 切换类型后，丢掉这个类型里不存在的分类选择 */
+function pruneGenres() {
+  const valid = new Set();
+  if (app.search.type !== "tv") genreIdSet("movie").forEach((id) => valid.add(id));
+  if (app.search.type !== "movie") genreIdSet("tv").forEach((id) => valid.add(id));
+  let dropped = false;
+  for (const id of [...app.search.genres]) {
+    if (!valid.has(id)) {
+      app.search.genres.delete(id);
+      dropped = true;
+    }
+  }
+  return dropped;
+}
+
 async function runSearch({ reset = false, more = false } = {}) {
   if (reset) {
     app.search.page = 1;
@@ -389,21 +411,32 @@ async function runSearch({ reset = false, more = false } = {}) {
     if (s.q.trim()) {
       res = await tmdb.search(s.q.trim(), { type: s.type === "multi" ? "multi" : s.type, page: s.page });
     } else {
+      if (pruneGenres()) renderGenreChips();
+      const selected = currentGenreIds();
       const types = s.type === "multi" ? ["movie", "tv"] : [s.type];
+      const failures = [];
       const results = await Promise.all(
-        types.map((t) =>
-          tmdb
+        types.map((t) => {
+          // 该类型里没有选中的分类就整条跳过，避免拿错 id 查出一片空白
+          const ids = selected.filter((id) => genreIdSet(t).has(id));
+          if (selected.length && !ids.length) return { items: [], totalPages: 0 };
+          return tmdb
             .discover({
               type: t,
-              genreIds: currentGenreIds(),
+              genreIds: ids,
               yearFrom: s.yearFrom,
               yearTo: s.yearTo,
               sort: s.sort,
               page: s.page,
             })
-            .catch(() => ({ items: [], totalPages: 0 })),
-        ),
+            .catch((err) => {
+              failures.push(err);
+              return { items: [], totalPages: 0 };
+            });
+        }),
       );
+      // 全都失败才是真错误，别伪装成「没有找到」
+      if (failures.length && failures.length === results.length) throw failures[0];
       res = {
         items: results.flatMap((r) => r.items).sort((a, b) => (b.popularity || 0) - (a.popularity || 0)),
         totalPages: Math.max(...results.map((r) => r.totalPages || 0), 1),
@@ -1174,8 +1207,13 @@ function fillGenreSelects() {
 function renderGenreChips() {
   const box = qs("#genreChips");
   if (!box) return;
-  const all = [...app.genres.movie, ...app.genres.tv];
-  const map = new Map(all.map((g) => [g.id, g.name]));
+  const pool =
+    app.search.type === "tv"
+      ? app.genres.tv
+      : app.search.type === "movie"
+        ? app.genres.movie
+        : [...app.genres.movie, ...app.genres.tv];
+  const map = new Map(pool.map((g) => [g.id, g.name]));
   const list = [...map.entries()].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).slice(0, 18);
   box.innerHTML = list
     .map(

@@ -8,4 +8,6 @@ Thumbs.db
 # 部署配置里含口令/密钥，不能提交
 cloudbaserc.json
 # 本地调试脚本（含测试口令）
-scripts/
+scripts/*.cjs
+scripts/*.mjs
+

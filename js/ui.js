@@ -5,6 +5,48 @@ import { img } from "./tmdb.js";
 
 const ICON = { movie: "🎬", tv: "📺" };
 
+/* TMDB 的 status / job 字段永远返回英文，这里统一转成中文 */
+const STATUS_ZH = {
+  Released: "已上映",
+  "In Production": "拍摄中",
+  "Post Production": "后期制作",
+  Planned: "已立项",
+  "In Development": "开发中",
+  Canceled: "已取消",
+  Rumored: "传闻",
+  Pilot: "试播集",
+  "Returning Series": "连载中",
+  Ended: "已完结",
+};
+
+const JOB_ZH = {
+  Director: "导演",
+  Writer: "编剧",
+  Screenplay: "编剧",
+  Story: "故事",
+  Novel: "原著",
+  Characters: "角色",
+  Producer: "制片人",
+  "Executive Producer": "执行制片",
+  "Co-Producer": "联合制片",
+  "Casting": "选角",
+  "Director of Photography": "摄影指导",
+  Camera: "摄影",
+  "Original Music Composer": "配乐",
+  "Music": "音乐",
+  Editor: "剪辑",
+  "Production Design": "美术指导",
+  "Art": "美术",
+  "Costume Design": "服装设计",
+  "Makeup": "化妆",
+  Sound: "音效",
+  "Visual Effects": "视觉特效",
+  "Stunts": "特技",
+  Actor: "演员",
+};
+
+const zh = (map, value) => (value ? map[value] || value : "");
+
 const metaJoin = (parts) =>
   parts.filter(Boolean).join('<span class="dot">·</span>');
 
@@ -120,7 +162,7 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
     runtimeLabel(details) ? escapeHtml(runtimeLabel(details)) : "",
     details.vote ? `<span class="score-pill">★ ${details.vote.toFixed(1)}</span>` : "",
     details.votes ? `${fmtNum(details.votes)} 人评` : "",
-    details.status ? escapeHtml(details.status) : "",
+    details.status ? escapeHtml(zh(STATUS_ZH, details.status)) : "",
   ]);
 
   const status = entry?.status || "";
@@ -247,7 +289,7 @@ export function crewHtml(creators, crew) {
         .map(
           (p) =>
             `<button class="chip" data-person="${p.id}" type="button">${escapeHtml(p.name)}${
-              p.job ? ` <span style="opacity:.55">· ${escapeHtml(p.job)}</span>` : ""
+              p.job ? ` <span style="opacity:.55">· ${escapeHtml(zh(JOB_ZH, p.job))}</span>` : ""
             }</button>`,
         )
         .join("")}

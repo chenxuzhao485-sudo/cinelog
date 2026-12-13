@@ -529,8 +529,8 @@ async function buildTagPool(s) {
     const found = await tmdb.search(term, { type: "multi", page: 1 }).catch(() => ({ items: [] }));
     for (const item of found.items || []) {
       if (isAnime && !(item.genreIds || []).includes(16)) continue;
-      if (s.type === "movie" && item.type !== "movie") continue;
-      if (s.type === "tv" && item.type !== "tv") continue;
+      if (s.type === "movie" && (item.type !== "movie" || (item.genreIds || []).includes(16))) continue;
+      if (s.type === "tv" && (item.type !== "tv" || (item.genreIds || []).includes(16))) continue;
       pool.push(item);
     }
   }
@@ -608,7 +608,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       if (s.tags?.size) {
         keywordIds = await resolveTagKeywords([...s.tags], (path, params) => tmdb.get(path, params));
       }
-      const keywordParam = keywordIds.length ? keywordIds.join("|") : isAnime ? 210024 : "";
+      const keywordParam = keywordIds.length ? keywordIds.join("|") : "";
 
       const failures = [];
       const results = await Promise.all(

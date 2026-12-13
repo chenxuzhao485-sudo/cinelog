@@ -70,14 +70,10 @@ const ANIME_TAGS = {
   sports: "运动",
 };
 
-/** 一部片算不算「动漫：日式动画」——动画分类 + （日本 或 anime 关键词） */
+/** 一部片算不算「动漫」：动画分类 16 就归动漫（和刷片 / 搜索用的是同一条界线） */
 export function isAnimeEntry(entry) {
-  const f = entry?.features || {};
-  const genres = (f.genres || []).map(Number);
-  if (!genres.includes(16)) return false;
-  const countries = f.countries || [];
-  const kws = (f.keywordNames || []).map((k) => String(k).toLowerCase());
-  return countries.includes("JP") || kws.includes("anime");
+  const genres = (entry?.features?.genres || []).map(Number);
+  return genres.includes(16);
 }
 
 /** 一部片归哪个星系：动漫优先，其余按 type */

@@ -5,6 +5,32 @@
 
 ---
 
+## 2.44 – 2.52 · 2026-12-13
+
+**技术债清理 + 代码压缩（不动功能）**
+
+实测（发布产物，未经 gzip）：
+
+| | 之前 | 现在 |
+|---|---|---|
+| index.html | 42.4 KB | **11.9 KB** |
+| styles.css | 61 KB | **47 KB** |
+| JS 合计 | 228 KB | **137 KB** |
+
+具体做了五件事：
+
+1. **4 个内联 `<style>` 合并进 `styles.css`**：之前样式散在两处，内联块因为加载顺序总压过外部样式，
+   于是出现「图标垫白板」「必须 `!important` 才能覆盖」这类问题。合并后按原顺序追加，覆盖关系不变
+2. **favicon 的 18 KB base64 换成文件**：`/assets/icon/logo-v2.png`，HTML 直接瘦 18 KB
+3. **删掉对抗内联样式的 `!important` 覆盖**：现在直接改源头规则（`background: transparent`）
+4. **影谱按需加载**：`TasteGraph` 从静态 import 改成 `await import()`，首屏少下 28 KB；
+   顺便把分类判定抽到 `js/kind.js`，刷片 / 搜索 / 影谱共用一份规则
+5. **部署时用 esbuild 压缩**：`scripts/deploy-site.ps1` 新增压缩步骤，有网就压、没网就用原文件，
+   失败不影响发布。实测 app.js 68→42 KB、CSS 62→48 KB、taste-graph 28→14 KB
+
+另外发现：**腾讯云托管不给文本资源做 gzip**（响应头没有 `content-encoding`），
+所以压缩是刚需，不是可选项。
+
 ## 2.42 · 2026-12-13
 
 **新增「猜你想看」：单张抽卡**

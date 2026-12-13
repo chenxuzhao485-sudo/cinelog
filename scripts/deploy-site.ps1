@@ -31,6 +31,22 @@ New-Item -ItemType Directory -Path (Join-Path $assetDir "js") -Force | Out-Null
 Copy-Item (Join-Path $repo "styles.css") $assetDir -Force
 Copy-Item (Join-Path $repo "js\*") (Join-Path $assetDir "js") -Force -Recurse
 
+# ---- 1.5) 压缩（CDN 不给我们 gzip，只能自己压）----
+# 有 esbuild 就压，没网/没装就原样发，不影响功能
+$minOut = Join-Path $stage "_min"
+try {
+  New-Item -ItemType Directory -Path $minOut -Force | Out-Null
+  $null = & npx --yes esbuild "$assetDir\js\*.js" --minify --format=esm --outdir=$minOut --log-level=error
+  $null = & npx --yes esbuild "$assetDir\styles.css" --minify --outfile="$minOut\styles.css" --log-level=error
+  if (Test-Path (Join-Path $minOut "styles.css")) {
+    Copy-Item (Join-Path $minOut "*.css") $assetDir -Force
+    Copy-Item (Join-Path $minOut "*.js") (Join-Path $assetDir "js") -Force
+    Write-Host "已压缩资源"
+  }
+} catch {
+  Write-Host "跳过压缩（esbuild 不可用）"
+}
+
 # 图标：版本无关，放固定路径 /assets/icon/
 $iconSrc = Join-Path $repo "assets\icon"
 if (Test-Path $iconSrc) {

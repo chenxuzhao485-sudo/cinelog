@@ -19,7 +19,7 @@ import {
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
-import { TasteGraph, galaxyOf } from "./taste-graph.js";
+import { galaxyOf } from "./kind.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
@@ -222,8 +222,7 @@ function setView(name) {
 
   if (name === "library") renderLibrary();
   if (name === "taste") {
-    ensureTaste();
-    requestAnimationFrame(paintTasteLegend);
+    ensureTaste().then(() => paintTasteLegend());
   }
   if (name === "search" && !app.search.items.length) runSearch({ reset: true });
   if (name === "feed" && !app.feed.cards.length) refreshFeed(true);
@@ -1111,11 +1110,14 @@ function renderTastePanel(id) {
   requestAnimationFrame(() => panel.classList.add("on"));
 }
 
-function ensureTaste() {
+async function ensureTaste() {
   const canvas = qs("#tasteCanvas");
   if (!canvas) return;
 
   if (!app.taste.graph) {
+    // 影谱的建图和渲染有 28KB，第一次进这个页面才加载
+    const { TasteGraph } = await import("./taste-graph.js");
+    if (app.taste.graph) return; // 加载期间又点了一次
     app.taste.genreName = { ...app.genreName };
     app.taste.graph = new TasteGraph(canvas, {
       store,

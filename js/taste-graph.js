@@ -70,17 +70,10 @@ const ANIME_TAGS = {
   sports: "运动",
 };
 
-/** 一部片算不算「动漫」：动画分类 16 就归动漫（和刷片 / 搜索用的是同一条界线） */
-export function isAnimeEntry(entry) {
-  const genres = (entry?.features?.genres || []).map(Number);
-  return genres.includes(16);
-}
+/** 一部片算不算「动漫」：动画分类 16 就归动漫（规则在 kind.js，刷片 / 搜索共用） */
+import { isAnimeEntry, galaxyOf } from "./kind.js";
 
-/** 一部片归哪个星系：动漫优先，其余按 type */
-export function galaxyOf(entry) {
-  if (isAnimeEntry(entry)) return "anime";
-  return entry?.type === "tv" ? "tv" : "movie";
-}
+export { isAnimeEntry, galaxyOf };
 
 /** 影谱的星系范围：全部 / 电影 / 剧集 / 动漫（动画分类 id 16） */
 function matchTasteFilter(entry, kind) {

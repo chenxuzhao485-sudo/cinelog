@@ -862,3 +862,452 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ===== 从 index.html 内联块 1 合并过来（保持在后，覆盖顺序不变） ===== */
+/* 口味星系：整屏铺满、锁死不滚动，标题浮在画面上（只作用于这个视图） */
+  main:has(#view-taste:not([hidden])) { padding: 0; max-width: none; }
+  html:has(#view-taste:not([hidden])),
+  body:has(#view-taste:not([hidden])) { overflow: hidden; }
+  /* 沉浸页不显示页脚声明，归属信息在右上角的隐私说明里 */
+  body:has(#view-taste:not([hidden])) .footer { display: none; }
+  #view-taste {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: var(--topbar-h);
+    height: auto;
+    padding: 0;
+    overflow: hidden;
+  }
+  #tasteStage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: #0b0d12;
+  }
+  /* 底部信息条浮在画布之上，不占布局高度 */
+  #view-taste > #tasteDetail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 18px;
+    z-index: 2;
+    padding: 0 24px;
+    pointer-events: none;
+    margin: 0;
+    text-align: center;
+  }
+  @media (max-width: 640px) {
+    #view-taste { top: 104px; height: auto; }
+  }
+  /* 星系范围切换，浮在画布顶部居中 */
+  .taste-filter {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 4;
+  }
+  .taste-legend {
+    position: absolute; left: 18px; top: 18px; z-index: 4;
+    font-size: 12px; color: var(--muted-2); letter-spacing: 0.02em;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+  }
+  .taste-legend:empty { display: none; }
+  @media (max-width: 640px) {
+    .taste-filter { top: 10px; }
+    .taste-legend { top: 52px; left: 12px; font-size: 11px; }
+  }
+  /* 选中节点后的右侧详情面板 */  .taste-panel {
+    position: absolute; top: 16px; right: 16px; width: 272px;
+    max-height: calc(100% - 32px); overflow: auto; z-index: 3;
+    padding: 16px 16px 14px; border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(18, 18, 20, 0.82);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    opacity: 0; transform: translateX(14px);
+    transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
+  }
+  .taste-panel.on { opacity: 1; transform: none; }
+  .taste-panel__close {
+    position: absolute; top: 9px; right: 9px; width: 26px; height: 26px;
+    display: grid; place-items: center; border: 0; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1); color: var(--text);
+    font-size: 11px; cursor: pointer;
+  }
+  .taste-panel__close:hover { background: rgba(255, 255, 255, 0.2); }
+  .tp-kicker { font-size: 10.5px; letter-spacing: 0.12em; color: var(--muted-2); text-transform: uppercase; }
+  .tp-title { font-size: 22px; font-weight: 700; margin: 4px 0 5px; letter-spacing: -0.02em; }
+  .tp-meta { font-size: 12.5px; color: var(--muted); }
+  .tp-sec { margin-top: 14px; font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted-2); text-transform: uppercase; }
+  .tp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tp-chip {
+    border: 0; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    background: rgba(255, 255, 255, 0.09); color: var(--text); font: inherit; font-size: 12px;
+    transition: background var(--t) var(--ease);
+  }
+  .tp-chip:hover { background: rgba(255, 255, 255, 0.18); }
+  .tp-films { display: grid; gap: 8px; margin-top: 10px; }
+  .tp-film { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 3px; margin: -3px; border-radius: 8px; cursor: pointer; transition: background var(--t) var(--ease); }
+  .tp-film:hover, .tp-film:focus-visible { background: rgba(255, 255, 255, 0.07); outline: none; }
+  .tp-film img { width: 30px; height: 45px; object-fit: cover; border-radius: 5px; background: var(--panel-2); }
+  .tp-film span { font-size: 12.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  @media (max-width: 640px) {
+    .taste-panel {
+      top: auto; left: 12px; right: 12px; bottom: 12px; width: auto;
+      max-height: 46%; transform: translateY(14px);
+    }
+  }
+  #tasteBg {
+    position: absolute;
+    inset: -6%;
+    pointer-events: none;
+    filter: blur(22px) saturate(1.4) brightness(1.05);
+  }
+  #tasteBg b {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+    opacity: 0;
+    transform: scale(1.06);
+    transition: opacity 1.6s ease, transform 6s linear;
+    will-change: opacity, transform;
+  }
+  #tasteBg b.on { opacity: 0.85; transform: scale(1.14); }
+  #tasteStage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(78% 68% at 50% 48%, rgba(11, 13, 18, 0.12), rgba(11, 13, 18, 0.55) 82%),
+      linear-gradient(180deg, rgba(11, 13, 18, 0.18), rgba(11, 13, 18, 0.5));
+  }
+  #tasteCanvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    z-index: 1;
+  }
+  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: transparent;
+    padding: 0;
+    box-sizing: border-box;
+    border-radius: 0;
+    object-fit: contain;
+  }
+/* ===== 从 index.html 内联块 2 合并过来（保持在后，覆盖顺序不变） ===== */
+/* 搜索分页条 */
+  .pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 24px 0 8px;
+  }
+  .pager__btn {
+    min-width: 44px;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #c9d3e6;
+    font-size: 14px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .pager__btn:hover:not(:disabled):not(.is-active) {
+    background: rgba(255, 255, 255, 0.09);
+    color: #eef2fa;
+  }
+  .pager__btn.is-active {
+    background: #e8477e;
+    border-color: #e8477e;
+    color: #fff;
+    font-weight: 600;
+    cursor: default;
+    box-shadow: 0 6px 18px rgba(232, 71, 126, 0.35);
+  }
+  .pager__btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .pager__gap {
+    color: #6c788c;
+    padding: 0 2px;
+  }
+  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: transparent;
+    padding: 0;
+    box-sizing: border-box;
+    border-radius: 0;
+    object-fit: contain;
+  }
+/* ===== 从 index.html 内联块 3 合并过来（保持在后，覆盖顺序不变） ===== */
+/* ---------------- 登录页：环形海报 + 顶栏 ---------------- */
+  .gate {
+    position: fixed;
+    inset: 0;
+    display: block;
+    overflow: hidden;
+    background: #05060a;
+  }
+  .gate__ring {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    perspective: 1400px;
+    perspective-origin: 50% 48%;
+    transform: rotateX(-6deg);
+    transform-style: preserve-3d;
+  }
+  .gate__ring.ring--empty {
+    background:
+      radial-gradient(circle at 30% 30%, rgba(232, 71, 126, 0.25), transparent 45%),
+      radial-gradient(circle at 70% 70%, rgba(64, 122, 255, 0.22), transparent 45%);
+  }
+  .ring {
+    position: absolute;
+    width: 0;
+    height: 0;
+    transform-style: preserve-3d;
+    animation-name: ringSpin;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+  .ring__card {
+    position: absolute;
+    left: -95px;
+    top: -142px;
+    width: 190px;
+    height: 285px;
+    margin: 0;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #11141c;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    opacity: 0.95;
+    backface-visibility: hidden;
+  }
+  .ring__card img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  @keyframes ringSpin {
+    from { transform: rotateY(0deg); }
+    to { transform: rotateY(360deg); }
+  }
+  .gate__veil {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 60% 50% at 50% 46%, rgba(5, 6, 10, 0.72) 0%, rgba(5, 6, 10, 0.35) 55%, rgba(5, 6, 10, 0.92) 100%),
+      linear-gradient(180deg, rgba(5, 6, 10, 0.9) 0%, transparent 22%, transparent 72%, rgba(5, 6, 10, 0.95) 100%);
+    pointer-events: none;
+  }
+
+  /* 顶部：左品牌 / 右登录注册 */
+  .gate__nav {
+    position: absolute;
+    z-index: 4;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 28px;
+  }
+  .gate__brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #f2f5fb;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .gate__brandmark {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    object-fit: contain;
+    background: transparent;
+    padding: 2px;
+    box-sizing: border-box;
+  }
+  .gate__auth {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .gate__auth-btn {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e9eefb;
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .gate__auth-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .gate__auth-btn--primary {
+    background: #f3f5fa;
+    border-color: #f3f5fa;
+    color: #0b0d13;
+    font-weight: 600;
+  }
+  .gate__auth-btn--primary:hover {
+    background: #fff;
+  }
+  .gate__avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #9aa6bb;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  /* 中间：一句引导语 */
+  .gate__hero {
+    position: absolute;
+    z-index: 3;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    pointer-events: none;
+  }
+  .gate__lead {
+    margin: 0;
+    font-size: clamp(22px, 3vw, 34px);
+    font-weight: 600;
+    color: #f6f8fd;
+    text-shadow: 0 6px 30px rgba(0, 0, 0, 0.8);
+    letter-spacing: 0.04em;
+  }
+
+  /* 底部：标语 + 声明 */
+  .gate__foot {
+    position: absolute;
+    z-index: 3;
+    left: 0;
+    right: 0;
+    bottom: 26px;
+    text-align: center;
+    padding: 0 24px;
+  }
+  .gate__slogan {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: #c9d2e2;
+    letter-spacing: 0.12em;
+  }
+  .gate__legal {
+    margin: 0;
+    font-size: 12px;
+    color: #6c788c;
+  }
+
+  .gate__card {
+    position: absolute;
+    z-index: 5;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(360px, 92vw);
+    padding: 28px;
+    border-radius: 18px;
+    background: rgba(8, 10, 16, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 40px 90px rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(18px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ring { animation: none; }
+  }  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: transparent;
+    padding: 0;
+    box-sizing: border-box;
+    border-radius: 0;
+    object-fit: contain;
+  }
+/* ===== 从 index.html 内联块 4 合并过来（保持在后，覆盖顺序不变） ===== */
+/* 账号级别徽章（顶栏右侧） */
+  .role-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #c9d3e6;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .role-badge:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .role-badge__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #7d89a0;
+  }
+  .role-badge.is-admin {
+    color: #ffd9a0;
+    border-color: rgba(255, 190, 92, 0.45);
+    background: rgba(255, 170, 60, 0.12);
+  }
+  .role-badge.is-admin .role-badge__dot { background: #ffb648; }
+  .role-badge.is-member {
+    color: #a9e0ff;
+    border-color: rgba(90, 180, 255, 0.4);
+    background: rgba(70, 150, 255, 0.12);
+  }
+  .role-badge.is-member .role-badge__dot { background: #4ea7ff; }
+  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: transparent;
+    padding: 0;
+    box-sizing: border-box;
+    border-radius: 0;
+    object-fit: contain;
+  }
+  /* 图标本身就是白色图形 + 透明底，不要再垫白板（垫了就变成一块白方块） */
+  .brand__mark,
+  .gate__brandmark {
+    background: transparent !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }

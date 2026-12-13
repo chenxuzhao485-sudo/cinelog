@@ -30,6 +30,18 @@ export function emptyState() {
   };
 }
 
+/** 把条目里已有的国家/语言补进 features（影谱判断动漫要用） */
+function fillEntryGeo(entry, item) {
+  if (!entry.features) return;
+  const f = entry.features;
+  const countries = item?.countries || item?.features?.countries || [];
+  if ((!f.countries || !f.countries.length) && countries.length) {
+    f.countries = countries.slice(0, 4);
+  }
+  const lang = item?.lang || item?.features?.originalLanguage || "";
+  if (!f.originalLanguage && lang) f.originalLanguage = lang;
+}
+
 /** TMDB 详情 → 推荐用的特征（同时让片库离线也能算推荐） */
 export function featuresOf(details) {
   if (!details) return null;
@@ -131,6 +143,7 @@ export class Store {
       if (status === STATUS.watched && !existing.watchedAt) existing.watchedAt = Date.now();
       if (status !== STATUS.watched) existing.watchedAt = 0;
       if (item.features && !existing.features) existing.features = item.features;
+      fillEntryGeo(existing, item);
       this.save();
       return existing;
     }
@@ -154,6 +167,7 @@ export class Store {
       watchedAt: status === STATUS.watched ? now : 0,
       updatedAt: now,
     };
+    fillEntryGeo(entry, item);
     this.state.items[item.key] = entry;
     delete this.state.removed[item.key];
     this.save();

@@ -1372,7 +1372,7 @@ async function backfillCountries() {
   if (app.taste.backfilling) return;
   const missing = store
     .all()
-    .filter((e) => e.features && e.features.countries === undefined)
+    .filter((e) => e.features && (!e.features.countries || !e.features.countries.length))
     .slice(0, 40);
   if (!missing.length) {
     paintTasteHint();

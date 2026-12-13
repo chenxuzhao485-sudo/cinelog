@@ -18,6 +18,7 @@ import {
 } from "./ui.js";
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
+import { localizeOverview, localizeReasons } from "./i18n.js";
 
 const tmdb = new Tmdb("server", {
   transport: (path, params) => api.tmdb(path, params),
@@ -185,6 +186,7 @@ async function refreshFeed(initial = false) {
       cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
     );
     app.feed.cards.push(...cards);
+    localizeReasons(track);
     cards.forEach((c) => remember(c.item));
     app.feed.exhausted = false;
     qs("#feedEmpty").hidden = true;
@@ -451,6 +453,14 @@ async function openDetail(key) {
     const box = qs(".modal__box");
     box.innerHTML = detailHtml(details, entry, { genreName: app.genreName });
     wireDetail(details);
+
+    // 简介没有中文版时，拉英文原文再机翻，失败就保持原样
+    if (!/[\u3400-\u9fff]/.test(details.overview || "")) {
+      localizeOverview(box, async () => {
+        const en = await tmdb.get(`/${type}/${id}`, { language: "en-US" });
+        return en?.overview || "";
+      });
+    }
   } catch (err) {
     closeModal();
     toast(err.message || "加载详情失败", "err");

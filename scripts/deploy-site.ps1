@@ -24,8 +24,9 @@ if (-not $Version) {
   $raw = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { "$MAJOR.0.0" }
   $parts = $raw -split '\.'
   # 兼容旧的 "3.24" 两段式
+  $minor = if ($parts.Count -ge 3) { [int]$parts[1] } else { 0 }
   $patch = if ($parts.Count -ge 3) { [int]$parts[2] } elseif ($parts.Count -eq 2) { [int]$parts[1] } else { 0 }
-  $Version = "$MAJOR.0." + ($patch + 1)
+  $Version = "$MAJOR.$minor." + ($patch + 1)
 }
 
 $check = $Version -split '\.'

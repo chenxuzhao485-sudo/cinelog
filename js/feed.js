@@ -482,12 +482,12 @@ export class FeedEngine {
       this.animeCursor = p + 3 > 60 ? 1 : p + 3;
 
       const jobs = pages.map((page) =>
-        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16], lang: "ja", page }), { items: [] }),
+        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16], page }), { items: [] }),
       );
       if (relax >= 1) {
         jobs.push(
           this.safe(
-            () => this.tmdb.discover({ type: "tv", genreIds: [16], lang: "ja", sort: "vote_average.desc", page: pages[0] }),
+            () => this.tmdb.discover({ type: "tv", genreIds: [16], sort: "vote_average.desc", page: pages[0] }),
             { items: [] },
           ),
         );

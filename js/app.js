@@ -148,6 +148,25 @@ async function startShared() {
   await bootData();
   syncing.catch(() => {});
 
+  // 从登录页双击某张海报进来的：登录后直接打开那部片的详情
+  const pending = (() => {
+    try {
+      return sessionStorage.getItem("cinelog.pendingDetail") || "";
+    } catch {
+      return "";
+    }
+  })();
+  if (pending) {
+    try {
+      sessionStorage.removeItem("cinelog.pendingDetail");
+    } catch {
+      /* ignore */
+    }
+    setTimeout(() => {
+      openDetail(pending).catch(() => {});
+    }, 150);
+  }
+
   // 空闲时预取下一批，滑动时就不用等
   const warm = () => {
     if (app.feed.loading) return;

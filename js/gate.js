@@ -171,6 +171,12 @@ function enterExplore(gate, card) {
   if (!img || !featureImg || gate.classList.contains("is-explore")) return;
 
   featureImg.src = img.src;
+  // 记下选中的片：登录成功后主界面会直接打开它的详情
+  try {
+    if (card.dataset.key) sessionStorage.setItem("cinelog.pendingDetail", card.dataset.key);
+  } catch {
+    /* 隐私模式下存不了就算了 */
+  }
   if (featureTitle) featureTitle.textContent = card.dataset.title || "";
 
   // 选中这部片的简介 / 年份 / 评分

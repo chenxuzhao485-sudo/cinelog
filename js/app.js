@@ -21,6 +21,7 @@ import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
 import { TasteGraph } from "./taste-graph.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
+import { queryTag, resolveToTmdb } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
@@ -573,6 +574,23 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
 
   const s = app.search;
   try {
+    // 选了细分标签：走 AniList（标签体系比 TMDB 完整得多）
+    if (s.tags?.size && !s.q.trim()) {
+      const tagId = [...s.tags][0];
+      const tagLabel = TAGS.find((x) => x.id === tagId)?.label || tagId;
+      if (status) status.textContent = "正在从 AniList 取片…";
+      const data = await queryTag(tagId, s.page);
+      s.items = data.items;
+      s.totalPages = data.totalPages;
+      if (status) {
+        status.textContent = data.total
+          ? `共 ${data.total} 部 · ${tagLabel}（AniList 数据源）`
+          : `${tagLabel} 这一类暂时没有结果`;
+      }
+      renderSearchGrid();
+      renderPager();
+      return;
+    }
     let res;
     if (s.q.trim()) {
       // 搜关键词时不吃类型/地区/语言/年份的筛选：搜的是"片名"，不是"筛片单"
@@ -705,6 +723,21 @@ function renderSearchGrid() {
 /* ============================ 详情 ============================ */
 
 async function openDetail(key) {
+  // AniList 的条目：先按片名去 TMDB 找对应条目，再走原来的详情
+  if (String(key).startsWith("anilist:")) {
+    const item = app.search.items.find((x) => x.key === key) || app.index.get(key);
+    if (!item) return;
+    openModal(`<div class="settings"><p class="status" style="margin:0">正在匹配 TMDB 条目…</p></div>`);
+    const hit = await resolveToTmdb(item, (q) => tmdb.search(q, { type: "multi" })).catch(() => null);
+    if (hit) {
+      await openDetail(hit.key);
+      return;
+    }
+    closeModal();
+    toast("TMDB 上没找到这部，可能译名不同", "err");
+    return;
+  }
+
   const [type, idRaw] = String(key).split(":");
   const id = Number(idRaw);
   if (!type || !id) return;
@@ -954,7 +987,7 @@ function renderTastePanel(id) {
         ? `<div class="tp-sec">你库里的这类片</div><div class="tp-films">${films
             .map(
               (e) =>
-                `<div class="tp-film">${
+                `<div class="tp-film" data-open="${escapeHtmlText(e.key)}" role="button" tabindex="0">${
                   e.poster ? `<img src="${escapeHtmlText(img.poster(e.poster, "w185"))}" alt="" loading="lazy" />` : ""
                 }<span>${escapeHtmlText(e.title || e.name || e.key || "")}</span></div>`,
             )

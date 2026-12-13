@@ -1,12 +1,13 @@
 /* 轻量翻译层：TMDB 里没有中文的数据（简介、关键词）用免费接口转成中文
  *
- * - 引擎：MyMemory 公共接口（免注册、带 CORS）
+ * - 引擎：优先服务端（腾讯云 TMT，500 万字符/月免费），失败退回 MyMemory
  * - 带 localStorage 缓存，同一段文字只翻一次
  * - 任何一步失败都保持原文，不阻塞渲染
  */
 
-const CACHE_KEY = "cinelog.zh.cache.v1";
-const MAX_CHUNK = 460; // MyMemory 单次请求 q 上限 500 字节
+import { translate } from "./api.js";
+
+const CACHE_KEY = "cinelog.zh.cache.v1";const MAX_CHUNK = 460; // MyMemory 单次请求 q 上限 500 字节
 const MAX_PARALLEL = 2;
 
 const hasCJK = (s) => /[\u3400-\u9fff]/.test(s);
@@ -60,6 +61,16 @@ const slot = () =>
     : new Promise((resolve) => waiters.push(resolve));
 
 async function request(text) {
+  // 1) 优先走自家后端（腾讯云 TMT，额度大、质量稳）
+  try {
+    const out = await translate([text]);
+    const hit = String(out?.[0] || "").trim();
+    if (hit && hasCJK(hit)) return hit;
+  } catch {
+    /* 后端不可用时继续走兜底 */
+  }
+
+  // 2) 兜底：MyMemory
   await slot();
   active += 1;
   const ctrl = new AbortController();

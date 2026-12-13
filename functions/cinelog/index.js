@@ -401,6 +401,143 @@ async function proxyTmdb(restPath, query) {
 }
 
 /** 批量转发：一次请求里并发打多个 TMDB 接口，把十几次往返压成一次 */
+/* ============================ 机器翻译 ============================ */
+/* 优先用腾讯云 TMT（每月 500 万字符免费额度），没配密钥或调用失败时退回 MyMemory */
+
+const TMT_HOST = "tmt.tencentcloudapi.com";
+const TMT_SERVICE = "tmt";
+const TMT_VERSION = "2018-03-21";
+const TMT_REGION = process.env.TMT_REGION || "ap-shanghai";
+
+const sha256Hex = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
+const hmacBuf = (key, data) => crypto.createHmac("sha256", key).update(data, "utf8").digest();
+
+const translateCache = new Map();
+const TRANSLATE_CACHE_MAX = 500;
+
+function transCacheGet(k) {
+  const hit = translateCache.get(k);
+  if (!hit) return null;
+  if (Date.now() - hit.t > 6 * 3600 * 1000) {
+    translateCache.delete(k);
+    return null;
+  }
+  return hit.v;
+}
+
+function transCacheSet(k, v) {
+  if (translateCache.size >= TRANSLATE_CACHE_MAX) translateCache.delete(translateCache.keys().next().value);
+  translateCache.set(k, { v, t: Date.now() });
+}
+
+/** 腾讯云 TC3-HMAC-SHA256 签名，直接调 TMT REST 接口（不引 SDK） */
+async function tmtTranslate(texts) {
+  const secretId = String(process.env.TMT_SECRET_ID || "").trim();
+  const secretKey = String(process.env.TMT_SECRET_KEY || "").trim();
+  if (!secretId || !secretKey) return null;
+
+  const payload = JSON.stringify({
+    Source: "en",
+    Target: "zh",
+    ProjectId: 0,
+    SourceTextList: texts,
+  });
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
+  const canonicalHeaders = `content-type:application/json; charset=utf-8\nhost:${TMT_HOST}\n`;
+  const signedHeaders = "content-type;host";
+  const canonicalRequest = ["POST", "/", "", canonicalHeaders, signedHeaders, sha256Hex(payload)].join("\n");
+  const scope = `${date}/${TMT_SERVICE}/tc3_request`;
+  const stringToSign = ["TC3-HMAC-SHA256", timestamp, scope, sha256Hex(canonicalRequest)].join("\n");
+
+  const kDate = hmacBuf(`TC3${secretKey}`, date);
+  const kService = hmacBuf(kDate, TMT_SERVICE);
+  const kSigning = hmacBuf(kService, "tc3_request");
+  const signature = crypto.createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
+
+  const res = await fetch(`https://${TMT_HOST}/`, {
+    method: "POST",
+    headers: {
+      Authorization: `TC3-HMAC-SHA256 Credential=${secretId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+      "Content-Type": "application/json; charset=utf-8",
+      Host: TMT_HOST,
+      "X-TC-Action": "TextTranslateBatch",
+      "X-TC-Timestamp": String(timestamp),
+      "X-TC-Version": TMT_VERSION,
+      "X-TC-Region": TMT_REGION,
+    },
+    body: payload,
+    signal: AbortSignal.timeout(12000),
+  }).catch(() => null);
+  if (!res) return null;
+
+  const json = await res.json().catch(() => null);
+  const out = json?.Response;
+  if (!out || out.Error) return null;
+  return Array.isArray(out.TargetTextList) ? out.TargetTextList : null;
+}
+
+/** 兜底：MyMemory（免费、无需密钥），放在服务端调还能绕开浏览器限流 */
+async function myMemoryTranslate(texts) {
+  const out = [];
+  for (const text of texts) {
+    try {
+      const res = await fetch(
+        `https://api.mymemory.translated.net/get?langpair=en%7Czh-CN&q=${encodeURIComponent(text)}`,
+        { signal: AbortSignal.timeout(9000) },
+      );
+      const json = await res.json();
+      out.push(String(json?.responseData?.translatedText || "").trim() || text);
+    } catch {
+      out.push(text);
+    }
+  }
+  return out;
+}
+
+async function handleTranslate(body, token) {
+  const auth = verifyToken(token);
+  if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+
+  const texts = (Array.isArray(body.texts) ? body.texts : [])
+    .map((t) => String(t || "").slice(0, 1800))
+    .filter((t) => t.trim());
+  if (!texts.length) return fail(400, "texts 不能为空");
+  if (texts.length > 20) return fail(400, "一次最多 20 段");
+
+  const results = new Array(texts.length).fill("");
+  const pending = [];
+  texts.forEach((text, i) => {
+    const hit = transCacheGet(text);
+    if (hit) results[i] = hit;
+    else pending.push({ text, i });
+  });
+
+  if (pending.length) {
+    let translated = null;
+    try {
+      translated = await tmtTranslate(pending.map((p) => p.text));
+    } catch {
+      translated = null;
+    }
+    if (!translated || translated.length !== pending.length) {
+      translated = await myMemoryTranslate(pending.map((p) => p.text));
+    }
+    pending.forEach((p, k) => {
+      const value = String(translated[k] || "").trim() || p.text;
+      results[p.i] = value;
+      transCacheSet(p.text, value);
+    });
+  }
+
+  return send(200, {
+    ok: true,
+    texts: results,
+    engine: process.env.TMT_SECRET_ID ? "tmt" : "mymemory",
+  });
+}
+
 async function proxyTmdbBatch(list) {
   if (!Array.isArray(list) || !list.length) return fail(400, "requests 不能为空");
   if (list.length > 40) return fail(400, "一次最多 40 个请求");
@@ -510,6 +647,8 @@ exports.main = async (event) => {
         return await handlePull(token);
       case "push":
         return await handlePush(body, token);
+      case "translate":
+        return await handleTranslate(body, token);
       case "tmdb": {
         const auth = verifyToken(token);
         if (!auth.ok) return fail(401, "登录已过期，请重新登录");

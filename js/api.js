@@ -112,6 +112,16 @@ export async function push(state) {
   return json.state || null;
 }
 
+/** 机器翻译（服务端优先走腾讯云 TMT，没配密钥时退回 MyMemory） */
+export async function translate(texts) {
+  const list = (Array.isArray(texts) ? texts : [texts]).map((t) => String(t || "")).filter((t) => t.trim());
+  if (!list.length) return [];
+  const token = getToken();
+  if (!token) throw new ApiError("还没登录", { auth: true });
+  const json = await call({ action: "translate", token, texts: list });
+  return Array.isArray(json?.texts) ? json.texts : [];
+}
+
 /* ---------------------------- TMDB 本地缓存 ----------------------------
  * 海报墙这种场景，同一个接口短时间内会被反复请求（换一批、来回切页）。
  * 这里做两层：内存 LRU（本页有效）+ localStorage（跨刷新，6 小时）。

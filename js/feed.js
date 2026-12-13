@@ -139,9 +139,16 @@ export class FeedEngine {
   /** 生成一批卡片；失败时不抛错，返回已拿到的部分 */
   /** 抽空时逐级放宽条件，保证"源源不断"，不会一句"没有更多了"就结束 */
   async fill(limit = 6, opts = {}) {
+    // 预取正在跑的时候别直接返回空——等它收尾再取，
+    // 否则前端会把"被打断"误判成"没有更多了"
+    for (let i = 0; i < 12 && this.busy && Date.now() - (this.busyAt || 0) < 20000; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const cards = await this.fillOnce(limit, opts);
       if (cards.length) return cards;
+      if (this.busy) break; // 又被另一路占用了，交给上层重试
       this.relax = Math.min(3, (this.relax || 0) + 1);
     }
     return [];

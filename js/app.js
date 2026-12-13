@@ -401,6 +401,12 @@ async function refreshFeed(initial = false, { force = false } = {}) {
     }
 
     if (!cards.length) {
+      // 可能只是预取把引擎占住了，先重试，别急着宣布"没有更多"
+      if (app.feed.cards.length && (app.feed.retries || 0) < 3) {
+        app.feed.retries = (app.feed.retries || 0) + 1;
+        setTimeout(() => refreshFeed(false), 500);
+        return;
+      }
       app.feed.exhausted = true;
       track.querySelector(".feed-loading")?.remove();
       if (!app.feed.cards.length) {
@@ -412,6 +418,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       updateFeedHint();
       return;
     }
+    app.feed.retries = 0;
 
     renderFeedBatch(cards, { reset: initial });
     sentinel.innerHTML = ""; // 空闲时不写"正在找下一批"，滑到底靠 observer 触发
@@ -438,6 +445,20 @@ async function refreshFeed(initial = false, { force = false } = {}) {
 }
 
 /** 把一批卡片画进 DOM（实时取到和预取取到都走这里） */
+/** 滑得越快，预取越多：连续两批在 4 秒内被消费掉，就把队列加到 4 批 */
+function prefetchTarget() {
+  try {
+    const conn = navigator.connection || {};
+    if (conn.saveData) return 0;
+    const slow = /(^|-)2g$|slow-2g|3g/.test(String(conn.effectiveType || ""));
+    if (slow) return 1;
+  } catch {
+    /* ignore */
+  }
+  const fast = app.feed.lastGap && app.feed.lastGap < 4000;
+  return fast ? 4 : 2;
+}
+
 function renderFeedBatch(cards, { reset = false } = {}) {
   const track = qs("#feedTrack");
   if (!track || !cards?.length) return;
@@ -451,6 +472,10 @@ function renderFeedBatch(cards, { reset = false } = {}) {
     cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
   );
   app.feed.cards.push(...cards);
+  // 记录消费节奏：两批间隔太短说明滑得快，预取要多备一些
+  const now = Date.now();
+  app.feed.lastGap = app.feed.lastBatchAt ? now - app.feed.lastBatchAt : 0;
+  app.feed.lastBatchAt = now;
   track.querySelector(".feed-card:not([hidden]) img")?.setAttribute("fetchpriority", "high");
   for (const el of qsa(".feed-card", track)) {
     paintCardState(el, store.get(el.dataset.key)?.status || "");
@@ -532,19 +557,8 @@ function consumeFeed() {
   refreshFeed(false);
 }
 
-/** 后台预取：让待用队列里有 1–2 批，看情况省流量 */
+/** 后台预取：队列目标量按网络和滑动速度自适应 */
 let prefetching = false;
-
-function prefetchTarget() {
-  try {
-    const conn = navigator.connection || {};
-    if (conn.saveData) return 0; // 用户开了省流量
-    const slow = /(^|-)2g$|slow-2g|3g/.test(String(conn.effectiveType || ""));
-    return slow ? 1 : 2;
-  } catch {
-    return 2;
-  }
-}
 
 function prefetchFeed() {
   if (prefetching) return;

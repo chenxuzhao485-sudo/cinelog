@@ -578,7 +578,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
   const s = app.search;
   try {
     // 选了细分标签：走 AniList（标签体系比 TMDB 完整得多）
-    if (s.tags?.size && !s.q.trim()) {
+    if (s.type === "anime" && s.tags?.size && !s.q.trim()) {
       const tagId = [...s.tags][0];
       const tagLabel = TAGS.find((x) => x.id === tagId)?.label || tagId;
       if (status) status.textContent = "正在从 AniList 取片…";
@@ -1636,6 +1636,8 @@ function bindEvents() {
     box.className = "genre-chips";
     box.setAttribute("aria-label", "细分标签");
     box.style.marginTop = "10px";
+    box.style.flexWrap = "wrap";
+    box.style.gap = "8px";
     searchSeg.insertAdjacentElement("afterend", box);
   }
   renderTagChips();

@@ -15,25 +15,30 @@ const PER_PAGE = 20;
 
 /** 我们的标签 → AniList 标签名 */
 export const ANILIST_TAGS = {
-  romcom: ["Romantic Comedy", "Love Triangle"],
+  // 题材
+  romcom: ["Love Triangle"],
   youth: ["Coming of Age", "School"],
   harem: ["Female Harem", "Male Harem"],
   imouto: ["Incest", "Twins"],
   isekai: ["Isekai", "Reverse Isekai"],
-  mecha: ["Real Robot"],
-  sports: ["Sports"],
-  healing: ["Iyashikei"],
+  mecha: ["Real Robot", "Super Robot"],
+  sports: ["Basketball", "Football", "Volleyball"],
+  healing: ["Iyashikei", "Cute Girls Doing Cute Things"],
   yuri: ["Yuri"],
   idol: ["Idol"],
-  mystery: ["Mystery", "Detective"],
-  crime: ["Crime", "Mafia"],
-  scifi: ["Space", "Artificial Intelligence"],
-  war: ["War"],
-  biography: ["Biography"],
-  workplace: ["Work"],
-  medical: ["Medicine"],
-  legal: ["Law"],
-  history: ["Historical"],
+  battle: ["Martial Arts", "Super Power", "Battle Royale"],
+  mystery: ["Detective", "Conspiracy"],
+  scifi: ["Space Opera", "Cyberpunk"],
+  fantasy: ["Magic", "Mythology", "Dungeon"],
+  apocalypse: ["Post-Apocalyptic", "Dystopian"],
+  history: ["Historical", "Ancient China"],
+  tearjerker: ["Tragedy", "Revenge"],
+  gore: ["Gore"],
+  timeloop: ["Time Loop", "Time Manipulation"],
+  // 受众
+  shounen: ["Shounen"],
+  seinen: ["Seinen"],
+  shoujo: ["Shoujo"],
 };
 
 const QUERY = `
@@ -123,8 +128,8 @@ async function fetchPage(tag, page, from = null, to = null) {
 
 /** 标签 → 一页卡片（内部先取 3 页汇总，排序后再分页） */
 export async function queryTag(tagId, page = 1, { sort = "popularity", poolPages = 3 } = {}) {
-  const tag = (ANILIST_TAGS[tagId] || [])[0];
-  if (!tag) throw new AniListError(`标签 ${tagId} 还没配置 AniList 映射`);
+  const tags = ANILIST_TAGS[tagId] || [];
+  if (!tags.length) throw new AniListError(`标签 ${tagId} 还没配置 AniList 映射`);
 
   const poolKey = `${tagId}:pool`;
   const now = Date.now();
@@ -141,17 +146,21 @@ export async function queryTag(tagId, page = 1, { sort = "popularity", poolPages
     // AniList 的 tag_in 一旦和其他过滤条件（排序/年份）同用就会失效，
     // 只能「只用标签」查询；而这种查询的翻页顺序不是按热度，不同页覆盖不同年代。
     // 所以跨页取样：前几页偏老番，后面的页有新番。
-    const samplePages = [1, 4, 8, 12, 16, 20];
+    // 一个中文标签可能对应多个 AniList 标签（如机战 = Real Robot + Super Robot），
+    // 每个标签取 3 页，至少覆盖老番和新番两个年代。
+    const samplePages = [1, 3, 5];
 
-    for (const p of samplePages) {
-      const data = await fetchPage(tag, p);
-      const media = data.media || [];
-      for (const m of media) {
-        const item = normalize(m);
-        if (item) collected.push(item);
+    for (const tag of tags.slice(0, 3)) {
+      for (const p of samplePages) {
+        const data = await fetchPage(tag, p);
+        const media = data.media || [];
+        for (const m of media) {
+          const item = normalize(m);
+          if (item) collected.push(item);
+        }
+        total = Math.max(total, data.pageInfo?.total || 0);
+        if (!media.length) break;
       }
-      total = Math.max(total, data.pageInfo?.total || 0);
-      if (!media.length) break;
     }
     const seen = new Set();
     const items = [];

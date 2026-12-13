@@ -840,9 +840,9 @@ body.is-booting.no-session .topbar,
 body.is-booting.no-session #main,
 body.is-booting.no-session .footer { visibility: hidden; }
 
-/* 探索态右上角的关闭按钮 */
+/* 探索态右上角的关闭按钮：和顶部导航同一行、同一条右边距 */
 .gate__close {
-  position: absolute; z-index: 8; top: 20px; right: 20px;
+  position: absolute; z-index: 8; top: 12px; right: 28px;
   width: 40px; height: 40px; display: none; place-items: center;
   border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 50%;
   background: rgba(20, 20, 24, 0.66); color: #f2f5fb; font-size: 15px; cursor: pointer;
@@ -851,6 +851,12 @@ body.is-booting.no-session .footer { visibility: hidden; }
 }
 .gate__close:hover { background: rgba(40, 40, 46, 0.82); transform: scale(1.06); }
 .gate.is-explore .gate__close { display: grid; }
+/* 探索态的登录表单就在右边，顶部那组「注册 / 登录」是重复的，藏掉 */
+.gate.is-explore .gate__auth { visibility: hidden; pointer-events: none; }
+
+@media (max-width: 760px) {
+  .gate__close { top: 10px; right: 16px; width: 36px; height: 36px; }
+}
 
 /* 双击海报：只剩选中的那张，飞到左边，右侧展开登录 */
 .gate__feature {

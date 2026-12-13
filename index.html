@@ -42,29 +42,20 @@
     overflow: hidden;
     background: #0b0d12;
   }
-  /* 标题 / 提示浮在画布之上，不占布局高度 */
-  #view-taste > .view-title,
-  #view-taste > #tasteHint,
+  /* 底部信息条浮在画布之上，不占布局高度 */
   #view-taste > #tasteDetail {
     position: absolute;
     left: 0;
     right: 0;
+    bottom: 18px;
     z-index: 2;
     padding: 0 24px;
     pointer-events: none;
     margin: 0;
+    text-align: center;
   }
-  #view-taste > .view-title {
-    top: 16px;
-    font-size: 26px;
-    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
-  }
-  #view-taste > #tasteHint { top: 52px; }
-  #view-taste > #tasteDetail { bottom: 18px; text-align: center; }
   @media (max-width: 640px) {
     #view-taste { top: 104px; height: auto; }
-    #view-taste > .view-title { top: 10px; font-size: 22px; }
-    #view-taste > #tasteHint { top: 42px; font-size: 12px; }
   }
   #tasteBg {
     position: absolute;
@@ -312,13 +303,11 @@
 
   <!-- ================= 口味星系 ================= -->
   <section class="view" id="view-taste" role="tabpanel" aria-label="影谱" hidden>
-    <h1 class="view-title">影谱</h1>
-    <p class="status" id="tasteHint">拖动旋转 · 滚轮缩放 · 点击节点查看</p>
     <div id="tasteStage">
       <div id="tasteBg" aria-hidden="true"><b></b><b></b></div>
       <canvas id="tasteCanvas"></canvas>
     </div>
-    <p class="hint" id="tasteDetail" style="min-height:22px;margin-top:10px"></p>
+    <p class="hint" id="tasteDetail"></p>
   </section>
   <!-- ================= 演员 / 导演 ================= -->
   <section class="view" id="view-person" role="tabpanel" aria-label="演员作品" hidden>

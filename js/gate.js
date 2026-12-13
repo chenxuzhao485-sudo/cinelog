@@ -19,7 +19,7 @@ function buildRing(list, { count, radius }) {
     .map((item, i) => {
       const angle = (360 / posters.length) * i;
       const src = img.poster(item.poster, "w342");
-      return `<figure class="ring__card" style="transform: rotateY(${angle}deg) translateZ(${radius}px)">
+      return `<figure class="ring__card" data-title="${String(item.title || "").replace(/"/g, "&quot;")}" style="transform: rotateY(${angle}deg) translateZ(${radius}px)">
         <img src="${src}" alt="" loading="eager" decoding="async" draggable="false" />
       </figure>`;
     })
@@ -111,4 +111,75 @@ export async function mountPosterRing(host) {
     buildRing(ringB, { count: RING_SIZE, radius: RADIUS * 0.72 });
 
   enableDrag(host, Array.from(host.querySelectorAll(".ring")));
+  wireExplore(host);
+}
+
+/* ---------------- 双击海报：海报落到左边，右侧出登录 ---------------- */
+
+function exitExplore() {
+  const gate = document.getElementById("gate");
+  if (!gate?.classList.contains("is-explore")) return;
+  gate.classList.remove("is-explore");
+  const form = document.getElementById("gateForm");
+  const hero = document.getElementById("gateHero");
+  if (form) form.hidden = true;
+  if (hero) hero.hidden = false;
+}
+
+function wireExplore(host) {
+  const gate = document.getElementById("gate");
+  if (!gate) return;
+
+  host.addEventListener("dblclick", (event) => {
+    const card = event.target.closest(".ring__card");
+    if (card) enterExplore(gate, card);
+  });
+
+  document.getElementById("gateExploreBtn")?.addEventListener("click", () => {
+    document.getElementById("gateUser")?.focus();
+  });
+
+  // 点空白处或按 Esc 退出
+  gate.addEventListener("click", (event) => {
+    if (!gate.classList.contains("is-explore")) return;
+    if (event.target.closest(".gate__card, .gate__feature, .gate__nav")) return;
+    exitExplore();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") exitExplore();
+  });
+}
+
+function enterExplore(gate, card) {
+  const img = card.querySelector("img");
+  const featureImg = document.getElementById("gateFeatureImg");
+  const featureTitle = document.getElementById("gateFeatureTitle");
+  if (!img || !featureImg || gate.classList.contains("is-explore")) return;
+
+  featureImg.src = img.src;
+  if (featureTitle) featureTitle.textContent = card.dataset.title || "";
+
+  // 先放一张飞行副本，再让左侧栏目出现
+  const from = img.getBoundingClientRect();
+  const fly = document.createElement("img");
+  fly.src = img.src;
+  fly.className = "gate__fly";
+  fly.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px`;
+  document.body.appendChild(fly);
+
+  gate.classList.add("is-explore");
+  document.getElementById("gateLoginBtn")?.click(); // 展开登录表单
+
+  requestAnimationFrame(() => {
+    const to = featureImg.getBoundingClientRect();
+    if (!to.width) {
+      fly.remove();
+      return;
+    }
+    fly.style.left = `${to.left}px`;
+    fly.style.top = `${to.top}px`;
+    fly.style.width = `${to.width}px`;
+    fly.style.height = `${to.height}px`;
+    setTimeout(() => fly.remove(), 460);
+  });
 }

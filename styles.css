@@ -835,6 +835,44 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
+/* 双击海报：海报落到左边，右侧展开登录 */
+.gate__feature {
+  position: absolute; z-index: 6;
+  left: clamp(24px, 7vw, 120px); top: 50%;
+  width: min(250px, 23vw);
+  transform: translateY(-50%);
+  display: none; flex-direction: column; gap: 14px; align-items: stretch; text-align: center;
+}
+.gate.is-explore .gate__feature { display: flex; animation: featureIn 0.5s 0.12s var(--ease) both; }
+.gate__feature-img {
+  width: 100%; aspect-ratio: 2 / 3; object-fit: cover;
+  border-radius: 16px; box-shadow: 0 34px 70px rgba(0, 0, 0, 0.65);
+  outline: 1px solid rgba(255, 255, 255, 0.14); outline-offset: -1px;
+}
+.gate__feature-title { margin: 0; font-size: 15px; font-weight: 600; color: #f2f5fb; letter-spacing: 0.02em; }
+.gate__feature-btn { align-self: center; padding: 10px 26px; border-radius: 999px; }
+@keyframes featureIn {
+  from { opacity: 0; transform: translateY(calc(-50% + 12px)); }
+  to { opacity: 1; transform: translateY(-50%); }
+}
+.gate.is-explore .gate__ring { opacity: 0; pointer-events: none; transition: opacity 0.4s var(--ease); }
+.gate.is-explore .gate__hero { display: none; }
+.gate.is-explore .gate__card { transform: translate(calc(-50% + clamp(200px, 21vw, 330px)), -50%); }
+.gate__card { transition: transform 0.5s var(--ease); }
+
+/* 双击时从卡片位置飞过去的那张图 */
+.gate__fly {
+  position: fixed; z-index: 9; object-fit: cover;
+  border-radius: 16px; pointer-events: none;
+  box-shadow: 0 34px 70px rgba(0, 0, 0, 0.65);
+  transition: left 0.42s var(--ease), top 0.42s var(--ease), width 0.42s var(--ease), height 0.42s var(--ease);
+}
+
+@media (max-width: 760px) {
+  .gate__feature { display: none !important; }
+  .gate.is-explore .gate__card { transform: translate(-50%, -50%); }
+}
+
 /* ===== 从 index.html 内联块 1 合并过来（保持在后，覆盖顺序不变） ===== */
 /* 口味星系：整屏铺满、锁死不滚动，标题浮在画面上（只作用于这个视图） */
   main:has(#view-taste:not([hidden])) { padding: 0; max-width: none; }

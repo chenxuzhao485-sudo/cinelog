@@ -929,7 +929,11 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
           ? `共 ${data.total >= 5000 ? "5000+" : data.total} 部 · ${tagLabel}（AniList 数据源）`
           : `${tagLabel} 这一类暂时没有结果`;
       }
-      renderSearchGrid();
+      if (status && status.dataset.filter) {
+      status.textContent = `【${status.dataset.filter}】` + (status.textContent || "");
+    }
+
+    renderSearchGrid();
       renderPager();
       return;
     }
@@ -947,7 +951,9 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       if (s.tags?.size) {
         keywordIds = await resolveTagKeywords([...s.tags], (path, params) => tmdb.get(path, params));
       }
-      const keywordParam = keywordIds.length ? keywordIds.join("|") : "";
+      const extraKw = s.keywordId ? String(s.keywordId) : "";
+  const mergedKeywords = [...keywordIds.map(String), extraKw].filter(Boolean);
+  const keywordParam = mergedKeywords.length ? mergedKeywords.join("|") : "";
 
       const failures = [];
       const results = await Promise.all(
@@ -966,6 +972,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
               country: s.country,
               lang: isAnime ? "ja" : s.lang,
               keyword: keywordParam,
+              networks: s.networkId || "",
             })
             .catch((err) => {
               failures.push(err);
@@ -985,6 +992,12 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
     s.totalPages = res.totalPages || 1;
 
     if (status) {
+      const activeFilter = s.networkLabel
+        ? `平台：${s.networkLabel}`
+        : s.keywordLabel
+          ? `系列：${s.keywordLabel}`
+          : "";
+      status.dataset.filter = activeFilter;
       status.textContent = s.items.length
         ? `共 ${s.items.length} 条${s.q ? `与「${s.q}」相关（搜索已忽略筛选）` : "结果"}${!s.q && currentGenreIds().length ? "（已按分类筛选）" : ""}`
         : "没有找到，换个关键词或放宽筛选试试。";
@@ -2072,6 +2085,39 @@ function bindEvents() {
       runSearch({ reset: true });
     });
   }
+
+  // 详情页的「平台 / 系列」徽章：点了直接搜，并记成刷片偏好
+  qs("#modal")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-net-id], [data-kw-id]");
+    if (!chip) return;
+    event.preventDefault();
+    const label = chip.dataset.netLabel || chip.dataset.kwLabel || "";
+    const keywordId = chip.dataset.kwId || "";
+    const networkId = chip.dataset.netId || "";
+
+    closeModal();
+    app.search.q = "";
+    app.search.tags = new Set();
+    app.search.keywordId = keywordId;
+    app.search.keywordLabel = keywordId ? label : "";
+    app.search.networkId = networkId;
+    app.search.networkLabel = networkId ? label : "";
+    app.search.type = networkId ? "tv" : "multi";
+    app.search.page = 1;
+    const input = qs("#searchInput");
+    if (input) input.value = "";
+    setView("search");
+    runSearch({ reset: true });
+
+    // 系列（有关键词 id）同时作为刷片偏好，推荐会照顾这个系列
+    if (keywordId) {
+      engine.brandKeyword = keywordId;
+      engine.brandLabel = label;
+      toast(`已按「${label}」筛选，刷片也会优先这个系列`);
+    } else {
+      toast(`已按「${label}」筛选剧集`);
+    }
+  });
 
   qs("#searchFilters").addEventListener("click", (event) => {
     if (event.target.closest("#btnResetFilters")) {

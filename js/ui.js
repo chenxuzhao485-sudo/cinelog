@@ -223,8 +223,15 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
         ${
           platformsOf(details).length || brandsOf(details).length
             ? `<div class="row detail__brands" style="margin-top:6px">${[
-                ...platformsOf(details).map((p) => `<span class="chip chip--platform">${escapeHtml(p)}</span>`),
-                ...brandsOf(details).map((b) => `<span class="chip chip--brand">${escapeHtml(b)}</span>`),
+                ...platformsOf(details).map(
+                  (p) =>
+                    `<button class="chip chip--platform" type="button" data-net-id="${escapeHtml(String(p.networkId))}" data-net-label="${escapeHtml(p.label)}">${escapeHtml(p.label)}</button>`,
+                ),
+                ...brandsOf(details).map((b) =>
+                  b.keywordId
+                    ? `<button class="chip chip--brand" type="button" data-kw-id="${escapeHtml(String(b.keywordId))}" data-kw-label="${escapeHtml(b.label)}">${escapeHtml(b.label)}</button>`
+                    : `<span class="chip chip--brand" title="该出品方暂无筛选索引">${escapeHtml(b.label)}</span>`,
+                ),
               ].join("")}</div>`
             : ""
         }

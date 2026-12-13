@@ -78,6 +78,8 @@ export class FeedEngine {
     this.tags = []; // 口味标签（权重方式，不做硬筛选）
     this.busy = false;
     this.kind = "all"; // all | movie | tv | anime
+    this.brandKeyword = ""; // 从详情页点「系列」徽章带过来的关键词 id
+    this.brandLabel = "";
   }
 
   reset() {
@@ -463,6 +465,13 @@ export class FeedEngine {
       // 标记多了就不需要，否则会被随机种子的推荐带跑偏
       const seeds = taste.samples >= 15 ? [] : pickSeeds(this.store.tastingEntries(), 2);
       const relatedList = seeds.map((s) => ({ type: s.type, id: s.id, mode: "recommendations" }));
+
+      // 详情页点过「系列」徽章：额外按关键词捞这个系列的电影和剧集
+      if (this.brandKeyword) {
+        for (const type of ["movie", "tv"]) {
+          discoverList.push({ type, genreIds: [], keyword: this.brandKeyword, sort: "popularity.desc", page: 1 });
+        }
+      }
 
       const [related, discovered] = await Promise.all([
         relatedList.length ? this.safe(() => this.tmdb.relatedBatch(relatedList), []) : Promise.resolve([]),

@@ -146,6 +146,7 @@ export function normalizeDetails(raw, type) {
     imdb: raw.imdb_id || (raw.external_ids && raw.external_ids.imdb_id) || "",
     trailer: trailer ? { key: trailer.key, name: trailer.name || "预告片" } : null,
     networks: (raw.networks || []).map((n) => n.name),
+    networkIds: (raw.networks || []).map((n) => n.id).filter(Boolean),
     companies: (raw.production_companies || []).map((c) => c.name),
     recommendations: ((raw.recommendations && raw.recommendations.results) || [])
       .map((r) => normalizeItem(r, type))
@@ -296,7 +297,7 @@ export class Tmdb {
     return { items, page: data.page || page, totalPages: data.total_pages || 0, total: data.total_results || 0 };
   }
 
-  async discover({ type = "movie", genreIds = [], yearFrom = "", yearTo = "", sort = "popularity.desc", page = 1, maxVotes = 0, country = "", lang = "", keyword = "" } = {}) {
+  async discover({ type = "movie", genreIds = [], yearFrom = "", yearTo = "", sort = "popularity.desc", page = 1, maxVotes = 0, country = "", lang = "", keyword = "", networks = "" } = {}) {
     const params = { page, include_adult: false, with_genres: genreIds };
     const dateField = type === "tv" ? "first_air_date" : "primary_release_date";
     if (yearFrom) params[`${dateField}.gte`] = `${yearFrom}-01-01`;
@@ -304,6 +305,7 @@ export class Tmdb {
     if (country) params.with_origin_country = country;
     if (lang) params.with_original_language = lang;
     if (keyword) params.with_keywords = keyword;
+  if (networks) params.with_networks = networks;
     params.sort_by = type === "tv" && sort === "primary_release_date.desc" ? "first_air_date.desc" : sort;
     if (sort === "vote_average.desc") params["vote_count.gte"] = type === "tv" ? 80 : 150;
     if (maxVotes) params["vote_count.lte"] = maxVotes;

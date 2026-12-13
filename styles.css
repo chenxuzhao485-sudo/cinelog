@@ -594,6 +594,28 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 @keyframes shimmer { to { background-position: -220% 0; } }
 
 /* ---------- 弹窗 ---------- */
+/* 共享元素转场：海报从卡片位置飞到弹窗里 */
+::view-transition-group(root) { animation-duration: 0.26s; animation-timing-function: var(--ease); }
+::view-transition-old(poster-morph),
+::view-transition-new(poster-morph) {
+  animation-duration: 0.34s;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  border-radius: 12px;
+  overflow: hidden;
+}
+/* 取详情时，卡片海报上盖一层加载态 */
+.card__poster.is-loading::after,
+.feed-card__poster.is-loading::after {
+  content: ""; position: absolute; inset: 0; background: rgba(10, 10, 11, 0.45);
+}
+.card__poster.is-loading::before,
+.feed-card__poster.is-loading::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px;
+  margin: -10px 0 0 -10px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.2); border-top-color: #fff;
+  animation: spin 0.8s linear infinite; z-index: 3;
+}
+.feed-card__poster.is-loading { position: relative; }
 .modal { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; }
 .modal[hidden] { display: none; }
 .modal__close {

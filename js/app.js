@@ -725,6 +725,15 @@ function renderSearchGrid() {
 
 /* ============================ 详情 ============================ */
 
+/** 找到某个条目在页面上的海报图，用于共享元素转场 */
+function posterFor(key) {
+  const k = String(key).replace(/"/g, '\\"');
+  return (
+    document.querySelector(`.card[data-key="${k}"] .card__poster img`) ||
+    document.querySelector(`.feed-card[data-key="${k}"] .feed-card__poster img`)
+  );
+}
+
 async function openDetail(key) {
   // AniList 的条目：先按片名去 TMDB 找对应条目，再走原来的详情
   if (String(key).startsWith("anilist:")) {
@@ -745,25 +754,51 @@ async function openDetail(key) {
   const id = Number(idRaw);
   if (!type || !id) return;
 
-  openModal(`<div class="settings"><p class="status" style="margin:0">正在加载详情…</p></div>`);
+  // 先取数据再开弹窗：这样海报可以从卡片位置飞到弹窗里
+  const source = posterFor(key);
+  const sourceBox = source?.closest(".card__poster, .feed-card__poster");
+  sourceBox?.classList.add("is-loading");
 
+  let details;
   try {
-    const details = await tmdb.details(type, id);
-    const entry = store.get(key);
-    const box = qs(".modal__box");
-    box.innerHTML = detailHtml(details, entry, { genreName: app.genreName });
+    details = await tmdb.details(type, id);
+  } catch (err) {
+    sourceBox?.classList.remove("is-loading");
+    toast(err.message || "加载详情失败", "err");
+    return;
+  }
+  sourceBox?.classList.remove("is-loading");
+
+  const entry = store.get(key);
+
+  const render = () => {
+    // 新旧两份 DOM 里只能各有一个同名元素，否则浏览器会直接放弃转场
+    if (source) source.style.viewTransitionName = "";
+    openModal(detailHtml(details, entry, { genreName: app.genreName }));
     wireDetail(details);
+    const target = document.querySelector(".modal__box .detail__poster img");
+    if (target) target.style.viewTransitionName = "poster-morph";
 
     // 简介没有中文版时，拉英文原文再机翻，失败就保持原样
-    if (!/[\u3400-\u9fff]/.test(details.overview || "")) {
+    const box = qs(".modal__box");
+    if (box && !/[\u3400-\u9fff]/.test(details.overview || "")) {
       localizeOverview(box, async () => {
         const en = await tmdb.get(`/${type}/${id}`, { language: "en-US" });
         return en?.overview || "";
       });
     }
-  } catch (err) {
-    closeModal();
-    toast(err.message || "加载详情失败", "err");
+  };
+
+  if (document.startViewTransition && source && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    source.style.viewTransitionName = "poster-morph";
+    const transition = document.startViewTransition(render);
+    transition.finished.finally(() => {
+      source.style.viewTransitionName = "";
+      const target = document.querySelector(".modal__box .detail__poster img");
+      if (target) target.style.viewTransitionName = "";
+    });
+  } else {
+    render();
   }
 }
 

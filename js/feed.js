@@ -426,15 +426,21 @@ export class FeedEngine {
       ]);
       buckets.push(...trending.items, ...topMovie.items, ...topTv.items);
     } else {
-      // 主路线：按口味前 5 的类型取片（这是用户最容易感知的「懂我」）
-      const top = topGenresList;
-      // 每个类型翻两页，但页号随机——固定页会让所有人每次看到同一批片
+      // 主路线：轮换口味类型 + 页号前进，保证候选池一直在补新片
+      const allGenres = topGenres(taste, 6);
+      this.genreRotate = ((this.genreRotate || 0) + 3) % Math.max(1, allGenres.length);
+      const rotated = [...allGenres.slice(this.genreRotate), ...allGenres.slice(0, this.genreRotate)];
+      const top = rotated.slice(0, 3);
+      this.pageCursor = this.pageCursor || {};
+
+      // 每种类型取连续 3 页，游标每批前进 3 页，绕回 1 页时说明这一圈翻完了
       const discoverList = top.flatMap((g) => {
-        const p1 = pickPage();
-        let p2 = pickPage();
-        if (p2 === p1) p2 = p1 > 1 ? p1 - 1 : p1 + 1;
-        const p3 = p1 + 2 <= 12 ? p1 + 2 : 1;
-        return [p1, p2, p3].flatMap((page) => [
+        const k = String(g.id);
+        let p1 = this.pageCursor[k] || 1 + Math.floor(Math.random() * 6);
+        const pages = [p1, p1 + 1, p1 + 2];
+        p1 += 3;
+        this.pageCursor[k] = p1 > 40 ? 1 : p1;
+        return pages.flatMap((page) => [
           { type: "movie", genreIds: [g.id], sort: "popularity.desc", page },
           { type: "tv", genreIds: [g.id], sort: "popularity.desc", page },
         ]);
@@ -453,18 +459,35 @@ export class FeedEngine {
     }
 
     const kind = this.kind || "all";
-
-    // 动漫 = 日本动画剧集；动画电影一律归电影
-    if (kind === "anime") {
-      const tvAnime = await this.safe(
-        () => this.tmdb.discover({ type: "tv", genreIds: [16], lang: "ja" }),
-        { items: [] },
-      );
-      buckets.push(...tvAnime.items);
-    }
-
-    // 抽空时逐级放宽：票数、评分、已刷过滤都会松，保证一直有片可刷
     const relax = this.relax || 0;
+
+    // 动漫：按页游标翻，抽空后换排序、再抽空就不限国籍地放宽
+    if (kind === "anime") {
+      this.animeCursor = this.animeCursor || 1 + Math.floor(Math.random() * 6);
+      const p = this.animeCursor;
+      const pages = [p, p + 1, p + 2];
+      this.animeCursor = p + 3 > 60 ? 1 : p + 3;
+
+      const jobs = pages.map((page) =>
+        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16], lang: "ja", page }), { items: [] }),
+      );
+      if (relax >= 1) {
+        jobs.push(
+          this.safe(
+            () => this.tmdb.discover({ type: "tv", genreIds: [16], lang: "ja", sort: "vote_average.desc", page: pages[0] }),
+            { items: [] },
+          ),
+        );
+      }
+      if (relax >= 2) {
+        // 日式的不够了，就把「各国动画剧集」也算进来，别停在这儿
+        jobs.push(
+          this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16], page: pages[1] }), { items: [] }),
+        );
+      }
+      const found = await Promise.all(jobs);
+      for (const r of found) buckets.push(...r.items);
+    }
     const minVotes = relax >= 2 ? 20 : relax === 1 ? 80 : 150;
     const minVote = relax >= 2 ? 5.5 : relax === 1 ? 6 : 6.5;
 
@@ -493,7 +516,12 @@ export class FeedEngine {
       // 电影包含所有电影（动画电影也算），动漫只收番剧
       if (kind === "movie") return arr.filter((x) => x.type === "movie");
       if (kind === "tv") return arr.filter((x) => x.type === "tv" && !isAnimeEntry(x));
-      if (kind === "anime") return arr.filter(isAnimeEntry);
+      if (kind === "anime") {
+        // 日式不够时，退一步接受「任意国籍的动画剧集」
+        return arr.filter(
+          (x) => isAnimeEntry(x) || (relax >= 2 && x.type === "tv" && (x.genreIds || []).includes(16)),
+        );
+      }
       return arr;
     };
 

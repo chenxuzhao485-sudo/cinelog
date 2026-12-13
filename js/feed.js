@@ -314,6 +314,7 @@ export class FeedEngine {
         if (exclude.has(item.key)) return false;
         if ((item.votes || 0) < 50) return false;
         if ((item.vote || 0) < 6.3) return false; // 探索位也别推烂片
+        if (seenCount(item.key) >= 2) return false; // 刷过两次的别再占探索位
         if (kind === "movie" && item.type !== "movie") return false;
         if (kind === "tv" && item.type !== "tv") return false;
         // 电影 / 剧集不收动画，动画统一归「动漫」，两者不重叠
@@ -457,6 +458,15 @@ export class FeedEngine {
       }),
     );
 
+    // 源头去重：已经刷到过的片不进候选池，这样它连排序都参与不了
+    const unseen = list.filter((item) => seenCount(item.key) === 0);
+    if (unseen.length >= 30) {
+      list = unseen;
+    } else {
+      const lightly = list.filter((item) => seenCount(item.key) < 3);
+      if (lightly.length) list = lightly;
+    }
+
     const byKind = (arr) => {
       if (kind === "movie") return arr.filter((x) => x.type === "movie" && !(x.genreIds || []).includes(16));
       if (kind === "tv") return arr.filter((x) => x.type === "tv" && !(x.genreIds || []).includes(16));
@@ -545,7 +555,8 @@ export class FeedEngine {
 
 /** 把探索卡均匀插进主推荐里，别一股脑堆在最后 */
 function pickPage() {
-  return 1 + Math.floor(Math.random() * 3);
+  // 1–3 页全是同一个类型的热门头部，翻远了才有新片
+  return 1 + Math.floor(Math.random() * 12);
 }
 
 function interleave(main, explore) {

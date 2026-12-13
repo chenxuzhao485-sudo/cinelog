@@ -25,7 +25,12 @@ export function isAnimeEntry(entry) {
   if (countries.includes("JP") || countries.includes("日本")) return true;
 
   // 兜底：打了 TMDB 的 anime 关键词 210024
-  return (f.keywords || []).map(Number).includes(ANIME_KEYWORD);
+  if ((f.keywords || []).map(Number).includes(ANIME_KEYWORD)) return true;
+
+  // 老数据没有国籍信息：动画剧集就按动漫算，宁可归错也不能让番剧掉进「剧集」
+  // （进影谱时会自动补国家，补到了以后按真实国籍判定）
+  const hasGeo = countries.length > 0 || Boolean(entry.lang || f.originalLanguage);
+  return !hasGeo;
 }
 
 export function galaxyOf(entry) {

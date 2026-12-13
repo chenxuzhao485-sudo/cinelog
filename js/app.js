@@ -149,6 +149,9 @@ async function startShared() {
   await bootData();
   syncing.catch(() => {});
 
+  // 后台补国家字段（影谱/片库判断动漫要用），不阻塞首屏
+  setTimeout(() => backfillCountries().catch(() => {}), 4000);
+
   // 从登录页双击某张海报进来的：登录后直接打开那部片的详情
   const pending = (() => {
     try {

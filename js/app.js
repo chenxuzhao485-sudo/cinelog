@@ -18,6 +18,7 @@ import {
 } from "./ui.js";
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
+import { openPrivacy } from "./privacy.js";
 import { TasteGraph } from "./taste-graph.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { initSwipe } from "./swipe.js";
@@ -136,12 +137,23 @@ async function bootData() {
 
 /* ============================ 视图路由 ============================ */
 
+/** 让滑块对准当前选中的 tab（导航是居中的胶囊，滑块用绝对定位跟过去） */
+function syncTabThumb() {
+  const nav = document.querySelector(".tabs");
+  const thumb = nav?.querySelector(".tabs__thumb");
+  const active = nav?.querySelector('.tab[aria-selected="true"]');
+  if (!thumb || !active) return;
+  thumb.style.left = `${active.offsetLeft}px`;
+  thumb.style.width = `${active.offsetWidth}px`;
+}
+
 function setView(name) {
   if (!["feed", "library", "search", "person", "taste"].includes(name)) name = "feed";
   if (name === "person" && app.view !== "person") app.person.from = app.view;
   app.view = name;
   for (const el of qsa(".view")) el.hidden = el.id !== `view-${name}`;
   for (const tab of qsa(".tab")) tab.setAttribute("aria-selected", String(tab.dataset.view === name));
+  syncTabThumb();
 
   if (name === "library") renderLibrary();
   if (name === "taste") ensureTaste();
@@ -1003,6 +1015,7 @@ function bindStore() {
 function bindEvents() {
   for (const tab of qsa(".tab")) tab.addEventListener("click", () => setView(tab.dataset.view));
   qs("#btnSettings").addEventListener("click", () => openSettings());
+  qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));

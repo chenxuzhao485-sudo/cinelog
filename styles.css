@@ -602,6 +602,34 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .skeleton--card { aspect-ratio: 2 / 3; }
 @keyframes shimmer { to { background-position: -220% 0; } }
 
+/* ---------- 猜你想看：单张抽卡 ---------- */
+.pick-layer { position: fixed; inset: 0; z-index: 190; display: grid; place-items: center; padding: 20px; }
+.pick-scrim { position: absolute; inset: 0; background: rgba(4, 5, 8, 0.86); backdrop-filter: blur(18px) saturate(140%); }
+.pick-card {
+  position: relative; width: min(360px, 100%); padding: 22px 22px 18px; text-align: center;
+  background: linear-gradient(180deg, rgba(30, 30, 34, 0.96), rgba(18, 18, 22, 0.98));
+  border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 22px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  animation: rise 0.26s var(--ease);
+}
+.pick-close {
+  position: absolute; top: 10px; right: 10px; width: 30px; height: 30px;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08); color: var(--text); font-size: 12px; cursor: pointer;
+}
+.pick-kicker { margin: 0 0 12px; font-size: 11.5px; letter-spacing: 0.1em; color: var(--muted-2); text-transform: uppercase; }
+.pick-poster {
+  width: 168px; aspect-ratio: 2 / 3; margin: 0 auto 14px; border-radius: 14px; overflow: hidden;
+  background: var(--panel-2); box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  outline: 1px solid rgba(255, 255, 255, 0.12); outline-offset: -1px;
+}
+.pick-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pick-title { margin: 0 0 6px; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
+.pick-meta { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+.pick-actions { display: flex; gap: 10px; justify-content: center; }
+.pick-hint { margin: 12px 0 0; font-size: 11.5px; color: var(--muted-2); }
+.pick-empty { margin: 40px 0; font-size: 13.5px; color: var(--muted); }
+
 /* ---------- 弹窗 ---------- */
 /* 共享元素转场：海报从卡片位置飞到弹窗里 */
 ::view-transition-group(root) { animation-duration: 0.26s; animation-timing-function: var(--ease); }

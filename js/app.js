@@ -744,6 +744,97 @@ function renderSearchGrid() {
     .join("");
 }
 
+/* ============================ 猜你想看 ============================ */
+
+const pick = { pool: [], i: 0, used: new Set(), loading: false };
+
+function escPick(event) {
+  if (event.key === "Escape") closePick();
+}
+
+function closePick() {
+  document.querySelector(".pick-layer")?.remove();
+  document.removeEventListener("keydown", escPick);
+}
+
+function renderPick() {
+  const body = document.querySelector("#pickBody");
+  if (!body) return;
+  const cur = pick.pool[pick.i];
+  if (!cur) {
+    body.innerHTML = `<p class="pick-empty">这个口味下暂时没有新的了，点「换一个」再抽一批</p>`;
+    return;
+  }
+  const item = cur.item;
+  const meta = [item.year || "", item.vote ? `★ ${Number(item.vote).toFixed(1)}` : ""].filter(Boolean).join(" · ");
+  const pct = Math.max(40, Math.min(99, Math.round((cur.similarity || 0) * 100)));
+  body.innerHTML = `
+    <p class="pick-kicker">第 ${pick.i + 1} 抽 · 相似度 ${pct}%</p>
+    <div class="pick-poster">${item.poster ? `<img src="${escapeHtmlText(img.poster(item.poster, "w342"))}" alt="" />` : ""}</div>
+    <h2 class="pick-title">${escapeHtmlText(item.title || "")}</h2>
+    <p class="pick-meta">${escapeHtmlText(meta)}</p>
+    <div class="pick-actions">
+      <button class="btn" type="button" data-pick="reroll">换一个</button>
+      <button class="btn btn--primary" type="button" data-pick="detail">就它了</button>
+    </div>
+    <p class="pick-hint">不喜欢就再抽一次</p>`;
+}
+
+async function loadPickPool() {
+  pick.loading = true;
+  const pool = await engine.pickPool(30).catch(() => []);
+  pick.loading = false;
+  pick.pool = pool.filter((x) => !pick.used.has(x.item.key));
+  pick.i = 0;
+}
+
+async function openPick() {
+  closePick();
+  pick.used = new Set();
+  pick.pool = [];
+  pick.i = 0;
+
+  const layer = document.createElement("div");
+  layer.className = "pick-layer";
+  layer.innerHTML = `
+    <div class="pick-scrim" data-pick-close="1"></div>
+    <div class="pick-card">
+      <button class="pick-close" type="button" data-pick-close="1" aria-label="关闭">✕</button>
+      <div id="pickBody"><p class="pick-empty">正在按你的口味挑一部…</p></div>
+    </div>`;
+  document.body.appendChild(layer);
+  document.addEventListener("keydown", escPick);
+
+  layer.addEventListener("click", async (event) => {
+    if (event.target.closest("[data-pick-close]")) {
+      closePick();
+      return;
+    }
+    const btn = event.target.closest("[data-pick]");
+    if (!btn || pick.loading) return;
+
+    if (btn.dataset.pick === "detail") {
+      const cur = pick.pool[pick.i];
+      closePick();
+      if (cur) openDetail(cur.item.key);
+      return;
+    }
+
+    pick.i += 1;
+    if (pick.i >= pick.pool.length) {
+      // 这一批抽完了：记住抽过的，再拉一批
+      pick.pool.forEach((x) => pick.used.add(x.item.key));
+      const body = document.querySelector("#pickBody");
+      if (body) body.innerHTML = `<p class="pick-empty">正在再抽一批…</p>`;
+      await loadPickPool();
+    }
+    renderPick();
+  });
+
+  await loadPickPool();
+  renderPick();
+}
+
 /* ============================ 详情 ============================ */
 
 /** 找到某个条目在页面上的海报图，用于共享元素转场 */
@@ -1566,6 +1657,7 @@ function bindEvents() {
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
+  qs("#btnPick")?.addEventListener("click", () => openPick());
 
   for (const seg of qsa("#feedKind .kind-opt")) {
     seg.addEventListener("click", () => {

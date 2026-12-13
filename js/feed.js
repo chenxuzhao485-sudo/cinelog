@@ -128,6 +128,25 @@ export class FeedEngine {
     this.shown.clear();
   }
 
+  /** 「猜你想看」用：从候选池里按契合度排序取前 N，不消耗刷片的 shown 名额 */
+  async pickPool(limit = 24) {
+    const taste = buildTaste(this.store.tastingEntries());
+    if (!taste.samples) return [];
+    const candidates = await this.collect(taste);
+    if (!candidates.length) return [];
+
+    const scored = candidates
+      .map((item) => {
+        const features = featuresOf({ genreIds: item.genreIds || [] });
+        const result = fullScore(features, item, taste);
+        return { item, features, score: result.score, similarity: result.similarity };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    // 已经标记过的（看过/想看）不该出现在"猜你想看"里
+    return scored.filter((x) => !this.store.get(x.item.key)).slice(0, limit);
+  }
+
   /** 生成一批卡片；失败时不抛错，返回已拿到的部分 */
   /** quick=true：跳过详情，用类型特征直接打分，先把卡片秒出来 */
   async fill(limit = 6, { quick = false } = {}) {

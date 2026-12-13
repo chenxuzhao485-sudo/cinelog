@@ -889,6 +889,84 @@ function openTagPicker() {
     await refreshFeed(true, { force: true });
   });
 }
+/** 某个标签下、你库里评分最高的几部片 */
+function tasteFilmsFor(id, limit = 4) {
+  const sep = id.indexOf(":");
+  const kind = id.slice(0, sep);
+  const label = id.slice(sep + 1);
+  const gid =
+    kind === "genre" ? Object.keys(app.genreName).find((k) => app.genreName[k] === label) : null;
+
+  const list = store.all().filter((entry) => {
+    const f = entry.features;
+    if (!f) return false;
+    if (kind === "country") return (f.countries || []).includes(label);
+    if (kind === "decade") return f.decade === label;
+    if (kind === "genre") return gid ? (f.genres || []).map(String).includes(String(gid)) : false;
+    return false;
+  });
+
+  return list
+    .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, limit);
+}
+
+/** 右侧详情面板 */
+function renderTastePanel(id) {
+  const panel = qs("#tastePanel");
+  const body = qs("#tastePanelBody");
+  if (!panel || !body) return;
+
+  const graph = app.taste.graph;
+  if (!id || !graph) {
+    panel.classList.remove("on");
+    setTimeout(() => {
+      if (!panel.classList.contains("on")) panel.hidden = true;
+    }, 240);
+    return;
+  }
+
+  const node = graph.nodes.find((n) => n.id === id);
+  if (!node) return;
+
+  const total = graph.nodes.reduce((s, n) => s + n.weight, 0) || 1;
+  const pct = Math.round((node.weight / total) * 100);
+  const kindLabel = { genre: "类型", country: "国家 / 地区", decade: "年代" }[node.kind] || "标签";
+  const related = graph.neighborsOf ? graph.neighborsOf(id, 6) : [];
+  const films = tasteFilmsFor(id, 4);
+
+  body.innerHTML = `
+    <div class="tp-kicker">${kindLabel}</div>
+    <div class="tp-title">${escapeHtmlText(node.label)}</div>
+    <div class="tp-meta">${node.count} 部 · 权重占比 ${pct}%</div>
+    ${
+      related.length
+        ? `<div class="tp-sec">常一起出现</div><div class="tp-chips">${related
+            .map(
+              (r) =>
+                `<button class="tp-chip" data-taste-id="${escapeHtmlText(r.id)}" type="button">${escapeHtmlText(r.label)}</button>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    ${
+      films.length
+        ? `<div class="tp-sec">你库里的这类片</div><div class="tp-films">${films
+            .map(
+              (e) =>
+                `<div class="tp-film">${
+                  e.poster ? `<img src="${escapeHtmlText(img.poster(e.poster, "w185"))}" alt="" loading="lazy" />` : ""
+                }<span>${escapeHtmlText(e.title || e.name || e.key || "")}</span></div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+  `;
+
+  panel.hidden = false;
+  requestAnimationFrame(() => panel.classList.add("on"));
+}
+
 function ensureTaste() {
   const canvas = qs("#tasteCanvas");
   if (!canvas) return;
@@ -902,7 +980,8 @@ function ensureTaste() {
     });
     app.taste.graph.onSelect = (id) => {
       const detail = qs("#tasteDetail");
-      if (detail) detail.textContent = id ? app.taste.graph.describe(id) : "";
+      if (detail) detail.textContent = "";
+      renderTastePanel(id);
     };
     app.taste.graph.rebuild();
     app.taste.graph.setBackground(posterPool());
@@ -1292,6 +1371,27 @@ function bindEvents() {
   }
   qs("#btnSettings").addEventListener("click", () => openSettings());
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
+
+  qs("#tastePanelClose")?.addEventListener("click", () => {
+    const graph = app.taste.graph;
+    if (graph) {
+      graph.selected = null;
+      graph.draw();
+    }
+    renderTastePanel(null);
+  });
+
+  qs("#tastePanelBody")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-taste-id]");
+    if (!chip) return;
+    const id = chip.dataset.tasteId;
+    const graph = app.taste.graph;
+    if (graph) {
+      graph.selected = id;
+      graph.draw();
+    }
+    renderTastePanel(id);
+  });
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));

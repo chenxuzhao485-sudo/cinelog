@@ -716,6 +716,19 @@ export class TasteGraph {
     return `${kindLabel} · ${node.label} · 出现 ${node.count} 部 · 权重占比 ${pct}%`;
   }
 
+  /** 与某个节点相连、按权重排序的邻居（侧栏用） */
+  neighborsOf(id, limit = 6) {
+    const out = [];
+    for (const edge of this.edges) {
+      if (edge.source !== id && edge.target !== id) continue;
+      const otherId = edge.source === id ? edge.target : edge.source;
+      const node = this.nodes.find((n) => n.id === otherId);
+      if (!node) continue;
+      out.push({ id: otherId, label: node.label, kind: node.kind, weight: edge.weight });
+    }
+    return out.sort((a, b) => b.weight - a.weight).slice(0, limit);
+  }
+
   destroy() {
     this.stop();
     clearInterval(this.bgTimer);

@@ -176,6 +176,19 @@ function syncTabThumb() {
   thumb.style.width = `${active.offsetWidth}px`;
 }
 
+/** 范围菜单开合；只有刷片页才可能显示 */
+let feedMenuOpen = true;
+
+function setFeedMenu(open) {
+  feedMenuOpen = open;
+  const menu = qs("#feedKind");
+  const tab = document.querySelector('.tab[data-view="feed"]');
+  const visible = open && app.view === "feed";
+  if (menu) menu.hidden = !visible;
+  if (tab) tab.setAttribute("aria-expanded", String(visible));
+  if (visible) requestAnimationFrame(placeFeedMenu);
+}
+
 /** 让范围菜单挂在「刷片」按钮正下方 */
 function placeFeedMenu() {
   const menu = qs("#feedKind");
@@ -196,10 +209,7 @@ function setView(name) {
   syncTabThumb();
 
   const kindMenu = qs("#feedKind");
-  if (kindMenu) {
-    kindMenu.hidden = name !== "feed";
-    if (name === "feed") requestAnimationFrame(placeFeedMenu);
-  }
+  if (kindMenu) setFeedMenu(name === "feed" && feedMenuOpen);
 
   if (name === "library") renderLibrary();
   if (name === "taste") ensureTaste();
@@ -1063,7 +1073,16 @@ function bindStore() {
 }
 
 function bindEvents() {
-  for (const tab of qsa(".tab")) tab.addEventListener("click", () => setView(tab.dataset.view));
+  for (const tab of qsa(".tab")) {
+    tab.addEventListener("click", () => {
+      // 已经在刷片页时，再点一次就是收起/展开范围菜单
+      if (tab.dataset.view === "feed" && app.view === "feed") {
+        setFeedMenu(!feedMenuOpen);
+        return;
+      }
+      setView(tab.dataset.view);
+    });
+  }
   qs("#btnSettings").addEventListener("click", () => openSettings());
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
@@ -1106,7 +1125,7 @@ function bindEvents() {
   // 首屏：默认就在刷片页，范围菜单要直接挂出来
   setTimeout(() => {
     const menu = qs("#feedKind");
-    if (menu) menu.hidden = app.view !== "feed";
+    if (menu) setFeedMenu(app.view === "feed" && feedMenuOpen);
     syncTabThumb();
     placeFeedMenu();
   }, 60);

@@ -146,8 +146,18 @@ h1, h2, h3 {
   position: relative; z-index: 1; border: 0; background: none; color: var(--muted);
   font: inherit; font-size: 14.5px; font-weight: 500; padding: 8px 18px;
   border-radius: 999px; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px;
   transition: color var(--t) var(--ease);
 }
+.tab__caret {
+  width: 0; height: 0; display: inline-block;
+  border-left: 3.5px solid transparent;
+  border-right: 3.5px solid transparent;
+  border-top: 4.5px solid currentColor;
+  opacity: 0.6;
+  transition: transform var(--t) var(--ease), opacity var(--t) var(--ease);
+}
+.tab[aria-expanded="true"] .tab__caret { transform: rotate(180deg); opacity: 1; }
 .tab:hover { color: var(--text); }
 .tab[aria-selected="true"] { color: #fff; font-weight: 600; }
 

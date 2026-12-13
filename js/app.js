@@ -715,7 +715,10 @@ function visibleLibraryEntries() {
   else if (tab === "wish") list = list.filter((e) => e.status === "wish");
   else if (tab === "progress") list = list.filter((e) => e.status === "watched" && e.type === "tv");
 
-  if (type) list = list.filter((e) => e.type === type);
+  if (type === "anime") list = list.filter((e) => isAnimeEntry(e));
+  else if (type === "movie") list = list.filter((e) => e.type === "movie");
+  else if (type === "tv") list = list.filter((e) => e.type === "tv" && !isAnimeEntry(e));
+  else if (type) list = list.filter((e) => e.type === type);
   if (genre) list = list.filter((e) => (e.features?.genres || []).includes(Number(genre)));
   if (q.trim()) {
     const needle = q.trim().toLowerCase();

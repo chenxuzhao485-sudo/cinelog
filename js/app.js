@@ -17,6 +17,7 @@ import {
   toast,
 } from "./ui.js";
 import { debounce, qs, qsa } from "./util.js";
+import { initVersionWatch } from "./version.js";
 
 const tmdb = new Tmdb("server", {
   transport: (path, params) => api.tmdb(path, params),
@@ -59,6 +60,7 @@ async function init() {
   bindEvents();
   bindStore();
   wireGate();
+  initVersionWatch();
 
   const user = api.getUser();
   const token = api.getToken();

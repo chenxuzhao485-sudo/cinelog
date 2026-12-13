@@ -1,63 +1,53 @@
-﻿# 发布静态站到腾讯云托管：每次发布一个独立版本目录，旧版本保留
-#   用法：
-#     pwsh scripts/deploy-site.ps1              # 自动把版本号 +0.01 并发布
-#     pwsh scripts/deploy-site.ps1 -Version 1.02  # 指定版本（可用于回滚指回旧版）
+﻿# 发布静态站到腾讯云托管
 #
-# 结构：
-#   /              ← 一行跳转，指向当前版本
-#   /1.02/         ← 完整的一份静态文件（index.html + js + css）
-#   /1.01/         ← 上一版，保留着，随时能回滚
+# 设计目标：
+#   1. 访问地址永远是 https://<域名>/ —— 版本号藏在资源路径里，地址栏不会变
+#   2. 每次发布只新增 /assets/<版本>/ 目录，旧版本的资源永不覆盖
+#      → 还开着旧页面的用户不会因为"发一半"而白屏
+#   3. 根目录的 version.json 供前端检查更新，旧版本会提示切到新版
 #
-# 好处：新版本上线过程中，还在看旧版本的用户不受影响（他们的文件和 API 都不变）
+# 用法：
+#   powershell -File scripts\deploy-site.ps1               # 自动 +0.01
+#   powershell -File scripts\deploy-site.ps1 -Version 1.09 # 指定版本（回滚指回旧版）
 
-param(
-  [string]$Version = ""
-)
+param([string]$Version = "")
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $versionFile = Join-Path $PSScriptRoot "site-version.txt"
 $envId = "inappropriate-wolf-d4cs8c95a6cf9"
 
-# 1) 版本号：不传就读文件 +0.01
 if (-not $Version) {
   $current = if (Test-Path $versionFile) { [double](Get-Content $versionFile -Raw).Trim() } else { 1.0 }
   $Version = ("{0:0.00}" -f ($current + 0.01))
 }
 
-# 2) 组一份干净的发布目录
 $stage = Join-Path $env:TEMP "cinelog-release-$Version"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-$verDir = Join-Path $stage $Version
-New-Item -ItemType Directory -Path (Join-Path $verDir "js") -Force | Out-Null
 
-Copy-Item (Join-Path $repo "index.html") $verDir -Force
-Copy-Item (Join-Path $repo "styles.css") $verDir -Force
-Copy-Item (Join-Path $repo "js\*") (Join-Path $verDir "js") -Force -Recurse
+# ---- 1) 资源目录：assets/<版本>/ ----
+$assetDir = Join-Path $stage "assets\$Version"
+New-Item -ItemType Directory -Path (Join-Path $assetDir "js") -Force | Out-Null
+Copy-Item (Join-Path $repo "styles.css") $assetDir -Force
+Copy-Item (Join-Path $repo "js\*") (Join-Path $assetDir "js") -Force -Recurse
 
-# 3) 根目录放一行跳转（带 hash，保持当前页面）
-$loader = @"
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>影迹 · CineLog</title>
-<script>
-  // 跳到当前版本；带 hash 一起转，保持当前页面
-  location.replace("/$Version/" + location.hash);
-</script>
-</head>
-<body style="background:#0b0d12;color:#93a0b6;font-family:system-ui;padding:40px">
-  正在载入影迹 v$Version …
-</body>
-</html>
-"@
-Set-Content -Path (Join-Path $stage "index.html") -Value $loader -Encoding UTF8
+# ---- 2) 根 index.html：指向本次版本的资源 ----
+$html = [IO.File]::ReadAllText((Join-Path $repo "index.html"), [Text.Encoding]::UTF8)
+$html = $html.Replace('href="./styles.css"', "href=`"./assets/$Version/styles.css`"")
+$html = $html.Replace('src="./js/app.js"', "src=`"./assets/$Version/js/app.js`"")
+$html = $html.Replace(
+  "</head>",
+  "  <script>window.__CINELOG_VERSION__ = `"$Version`";</script>`r`n</head>"
+)
+[IO.File]::WriteAllText((Join-Path $stage "index.html"), $html, (New-Object Text.UTF8Encoding($false)))
 
-# 4) 上传（只新增版本目录 + 覆盖根跳转，旧版本目录不受影响）
+# ---- 3) 版本清单：供前端检查更新 ----
+$manifest = @{ version = $Version; at = (Get-Date).ToString("s") } | ConvertTo-Json -Compress
+[IO.File]::WriteAllText((Join-Path $stage "version.json"), $manifest, (New-Object Text.UTF8Encoding($false)))
+
+# ---- 4) 上传（覆盖根 index.html / version.json，新增 assets/<版本>）----
 Push-Location $stage
-$ErrorActionPreference = "Continue"   # tcb 往 stderr 写日志，别当异常
+$ErrorActionPreference = "Continue"
 try {
   $out = tcb hosting deploy . / -e $envId 2>&1 | Out-String
   if ($out -match "×") {
@@ -69,13 +59,9 @@ try {
   $ErrorActionPreference = "Stop"
 }
 
-# 5) 记录版本
-if ((Test-Path $versionFile) -and ((Get-Content $versionFile -Raw).Trim() -eq $Version)) {
-  # 回滚操作，不动版本文件
-} else {
-  Set-Content -Path $versionFile -Value $Version -Encoding ASCII
-}
+$existing = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { "" }
+if ($existing -ne $Version) { Set-Content -Path $versionFile -Value $Version -Encoding ASCII }
 
 Write-Host "已发布 v$Version"
-Write-Host "  当前入口：https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/"
-Write-Host "  这个版本：https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/$Version/"
+Write-Host "  固定地址：https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/"
+Write-Host "  本次资源：/assets/$Version/"

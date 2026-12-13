@@ -105,7 +105,22 @@ tcb gateway route add --path /api --target function:cinelog --path-transmission
 
 ### 5. 发布前端
 
-推到 GitHub，仓库 `Settings → Pages` 选 `main` / `root` 即可。
+```bash
+powershell -File scripts\deploy-site.ps1          # 自动 +0.01 并发布
+powershell -File scripts\deploy-site.ps1 -Version 1.13   # 回滚到指定版本
+```
+
+发布后的结构：
+
+```
+/                 ← 固定地址，永远不变；只引用当前版本的资源
+/version.json     ← 当前版本号，前端据此提示更新
+/assets/1.13/     ← 本次的 js + css，旧的目录永不删除
+/assets/1.12/     ← 上一版仍然可用，还在看旧页面的用户不受影响
+```
+
+页面每 5 分钟比对一次 `version.json`，发现新版会弹一条「有新版本」的提示；
+标签页切到后台再回来时会自动刷新到新版。
 
 ## 数据存在哪
 

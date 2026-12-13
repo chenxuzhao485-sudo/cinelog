@@ -434,10 +434,10 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   transition: box-shadow var(--t) var(--ease), outline-color var(--t) var(--ease);
 }
 .card:hover .card__poster { box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5); outline-color: rgba(255, 255, 255, 0.16); }
-.card__poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card__poster img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }
 .card__poster img.broken { display: none; }
-.card__noposter { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-2); font-size: 12px; }
-.card__badges { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; gap: 5px; flex-wrap: wrap; }
+.card__noposter { position: absolute; inset: 0; z-index: 0; display: grid; place-items: center; color: var(--muted-2); font-size: 12px; }
+.card__badges { position: absolute; z-index: 2; top: 8px; left: 8px; right: 8px; display: flex; gap: 5px; flex-wrap: wrap; }
 .badge {
   font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
   background: rgba(0, 0, 0, 0.55); color: #fff; border: 0;
@@ -458,7 +458,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .dot { color: var(--muted-2); margin: 0 3px; }
 
 .card__actions {
-  position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 8px 8px;
+  position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: 28px 8px 8px;
   display: flex; gap: 6px; justify-content: center;
   background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.85) 60%);
   opacity: 0; transform: translateY(4px);
@@ -1181,16 +1181,6 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
   }
   .gate__auth-btn--primary:hover {
     background: #fff;
-  }
-  .gate__avatar {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    color: #9aa6bb;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.12);
   }
 
   /* 中间：一句引导语 */

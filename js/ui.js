@@ -143,9 +143,10 @@ export function gridCardHtml(item, { entry = null, genreName = {} } = {}) {
   }
   if (entry?.rating > 0) badges.push(`<span class="badge badge--score">${entry.rating} 分</span>`);
 
-  const genres = genreNamesOf(item, genreName);
-  const meta = metaJoin([
-    item.year ? String(item.year) : "",
+  // AniList 条目的 genre id 与 TMDB 不通用，直接标「动漫」
+  const fromAniList = String(entry?.key || item.key || "").startsWith("anilist:");
+  const genres = fromAniList ? ["动漫"] : genreNamesOf(item, genreName);
+  const meta = metaJoin([    item.year ? String(item.year) : "",
     `<span>${ICON[item.type] || ""}</span>`,
     item.vote ? `<span class="score-pill score-pill--${scoreTier(item.vote)}">★ ${item.vote.toFixed(1)}</span>` : "",
     genres[0] ? escapeHtml(genres[0]) : "",

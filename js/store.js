@@ -231,6 +231,8 @@ export class Store {
     const avg = rated.length ? rated.reduce((s, e) => s + e.rating, 0) / rated.length : 0;
     const genreCount = new Map();
     for (const e of watched) {
+      // AniList 条目的 genres 是它自己的 id 体系，混进来会算出 #99 这种怪名字
+      if (String(e.key || "").startsWith("anilist:")) continue;
       for (const g of e.features?.genres || []) genreCount.set(g, (genreCount.get(g) || 0) + 1);
     }
     return {

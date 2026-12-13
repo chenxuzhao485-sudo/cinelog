@@ -52,6 +52,26 @@ const fakeTmdb = {
   async discover() {
     return { items: pool.slice(2), totalPages: 1 };
   },
+  async relatedBatch(list) {
+    // 批量接口：直接复用单条的假数据
+    const out = [];
+    for (const x of list) {
+      const res = await this.related(x.type, x.id, x.mode);
+      out.push(...res.items);
+    }
+    return out;
+  },
+  async discoverBatch(list) {
+    const out = [];
+    for (const req of list) {
+      const res = await this.discover(req);
+      out.push(...res.items);
+    }
+    return out;
+  },
+  async detailsBatch(list) {
+    return Promise.all(list.map((x) => this.details(x.type, x.id).catch(() => null)));
+  },
   async quick() {
     return { items: pool.slice(0, 5), totalPages: 1 };
   },

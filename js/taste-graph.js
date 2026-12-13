@@ -32,6 +32,30 @@ const KIND_COLOR = {
   decade: { base: "#35d07f", glow: "53,208,127" },
 };
 
+/* 球体配色：从本色推出一组由亮到暗的色阶，做出体积感 */
+const SPHERE_TONES = new Map();
+
+function tonesOf(kind, color) {
+  if (SPHERE_TONES.has(kind)) return SPHERE_TONES.get(kind);
+  const n = parseInt(String(color.base).replace("#", ""), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const mix = (t, target) =>
+    `rgba(${Math.round(r + (target - r) * t)},${Math.round(g + (target - g) * t)},${Math.round(
+      b + (target - b) * t,
+    )},`;
+  const out = {
+    hot: mix(0.82, 255),
+    light: mix(0.45, 255),
+    base: `rgba(${r},${g},${b},`,
+    dark: mix(0.5, 0),
+    deep: mix(0.8, 0),
+  };
+  SPHERE_TONES.set(kind, out);
+  return out;
+}
+
 export class TasteGraph {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -398,7 +422,7 @@ export class TasteGraph {
   }
 
   radiusOf(node) {
-    return 3.5 + Math.sqrt(node.weight / this.maxWeight) * 10;
+    return 7 + Math.sqrt(node.weight / this.maxWeight) * 16;
   }
 
   /** 星尘：固定种子生成一次，之后每帧只做视差位移 */
@@ -412,8 +436,8 @@ export class TasteGraph {
     this.stars = Array.from({ length: 180 }, () => ({
       x: rnd(),
       y: rnd(),
-      r: 0.4 + rnd() * 1.2,
-      a: 0.06 + rnd() * 0.3,
+      r: 0.3 + rnd() * 0.9,
+      a: 0.04 + rnd() * 0.2,
       z: rnd(),
     }));
     return this.stars;
@@ -483,29 +507,50 @@ export class TasteGraph {
       const dim = focus && node.id !== focus && !neighbors.has(node.id);
       const color = KIND_COLOR[node.kind] || KIND_COLOR.genre;
       const fog = fogOf(p.depth);
-      const r = this.radiusOf(node) * p.scale * (0.7 + 0.3 * fog);
-      const alpha = (dim ? 0.18 : 1) * fog;
+      const r = this.radiusOf(node) * p.scale * (0.8 + 0.2 * fog);
+      const alpha = (dim ? 0.2 : 1) * fog;
+      const tone = tonesOf(node.kind, color);
 
-      // 光晕：柔和的星体辉光，而不是实心糖球
-      const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3.6);
-      halo.addColorStop(0, `rgba(${color.glow},${alpha * 0.38})`);
-      halo.addColorStop(0.4, `rgba(${color.glow},${alpha * 0.1})`);
+      // 外层辉光
+      const halo = ctx.createRadialGradient(p.x, p.y, r * 0.9, p.x, p.y, r * 2.4);
+      halo.addColorStop(0, `rgba(${color.glow},${alpha * 0.24})`);
       halo.addColorStop(1, `rgba(${color.glow},0)`);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r * 3.6, 0, TAU);
+      ctx.arc(p.x, p.y, r * 2.4, 0, TAU);
       ctx.fillStyle = halo;
       ctx.fill();
 
-      // 核心
+      // 球体：左上高光 → 本色 → 右下压暗，边缘再收一道暗边
+      const sphere = ctx.createRadialGradient(
+        p.x - r * 0.34,
+        p.y - r * 0.38,
+        r * 0.04,
+        p.x,
+        p.y,
+        r * 1.06,
+      );
+      sphere.addColorStop(0, `rgba(255,255,255,${alpha * 0.95})`);
+      sphere.addColorStop(0.16, `${tone.hot}${alpha * 0.98})`);
+      sphere.addColorStop(0.42, `${tone.light}${alpha})`);
+      sphere.addColorStop(0.74, `${tone.base}${alpha * 0.98})`);
+      sphere.addColorStop(0.92, `${tone.dark}${alpha * 0.95})`);
+      sphere.addColorStop(1, `${tone.deep}${alpha * 0.9})`);
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, TAU);
-      ctx.fillStyle = `rgba(${color.glow},${Math.min(1, alpha + 0.15)})`;
+      ctx.fillStyle = sphere;
       ctx.fill();
 
-      // 偏左上的高光点，够立体就行
+      // 右下边缘反光，球面才有转折
       ctx.beginPath();
-      ctx.arc(p.x - r * 0.28, p.y - r * 0.3, r * 0.42, 0, TAU);
-      ctx.fillStyle = `rgba(255,255,255,${alpha * 0.5})`;
+      ctx.arc(p.x, p.y, r * 0.97, -0.55, 0.85);
+      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.22})`;
+      ctx.lineWidth = Math.max(0.8, r * 0.06);
+      ctx.stroke();
+
+      // 高光点
+      ctx.beginPath();
+      ctx.arc(p.x - r * 0.3, p.y - r * 0.34, r * 0.2, 0, TAU);
+      ctx.fillStyle = `rgba(255,255,255,${alpha * 0.75})`;
       ctx.fill();
 
       if (node.id === focus) {

@@ -25,9 +25,10 @@ export const COUNTRY_NAMES = {
 const IMAGE = "https://image.tmdb.org/t/p";
 
 export const img = {
-  poster: (path, size = "w342") => (path ? `${IMAGE}/${size}${path}` : ""),
-  backdrop: (path, size = "w780") => (path ? `${IMAGE}/${size}${path}` : ""),
-  profile: (path, size = "w185") => (path ? `${IMAGE}/${size}${path}` : ""),
+  // 支持直接传完整 URL（AniList 等外部数据源的封面就是绝对地址）
+  poster: (path, size = "w342") => (path ? (String(path).startsWith("http") ? path : `${IMAGE}/${size}${path}`) : ""),
+  backdrop: (path, size = "w780") => (path ? (String(path).startsWith("http") ? path : `${IMAGE}/${size}${path}`) : ""),
+  profile: (path, size = "w185") => (path ? (String(path).startsWith("http") ? path : `${IMAGE}/${size}${path}`) : ""),
 };
 
 export class TmdbError extends Error {

@@ -584,7 +584,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       s.totalPages = data.totalPages;
       if (status) {
         status.textContent = data.total
-          ? `共 ${data.total} 部 · ${tagLabel}（AniList 数据源）`
+          ? `共 ${data.total >= 5000 ? "5000+" : data.total} 部 · ${tagLabel}（AniList 数据源）`
           : `${tagLabel} 这一类暂时没有结果`;
       }
       renderSearchGrid();

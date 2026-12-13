@@ -37,8 +37,11 @@ export class TasteGraph {
    * @param {HTMLCanvasElement} canvas
    * @param {{ store: any, genreName: Record<string, string> }} options
    */
-  constructor(canvas, { store, genreName = {} } = {}) {
+  constructor(canvas, { store, genreName = {}, bgRoot = null } = {}) {
     this.canvas = canvas;
+    this.bgRoot = bgRoot;
+    this.bgTimer = 0;
+    this.bgPool = [];
     this.ctx = canvas.getContext("2d");
     this.store = store;
     this.genreName = genreName;
@@ -151,9 +154,9 @@ export class TasteGraph {
       maxX = Math.max(maxX, Math.abs(p.x - this.width / 2));
       maxY = Math.max(maxY, Math.abs(p.y - this.height / 2));
     }
-    const target = Math.min(this.width, this.height) * 0.46;
+    const target = Math.min(this.width, this.height) * 0.42;
     const next = target / Math.max(maxX, maxY);
-    this.zoom = Math.max(0.7, Math.min(3.2, next));
+    this.zoom = Math.max(0.7, Math.min(6, next));
     if (!Number.isFinite(this.zoom)) this.zoom = saved;
   }
 
@@ -182,7 +185,7 @@ export class TasteGraph {
             d2 = 1;
           }
           const d = Math.sqrt(d2);
-          const force = (9000 / d2) * alpha;
+          const force = (13000 / d2) * alpha;
           const fx = (dx / d) * force;
           const fy = (dy / d) * force;
           const fz = (dz / d) * force;
@@ -204,7 +207,7 @@ export class TasteGraph {
         const dy = b.y - a.y;
         const dz = b.z - a.z;
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-        const force = (d - 130) * 0.012 * alpha * Math.min(3, edge.weight);
+        const force = (d - 150) * 0.009 * alpha * Math.min(3, edge.weight);
         const fx = (dx / d) * force;
         const fy = (dy / d) * force;
         const fz = (dz / d) * force;
@@ -231,6 +234,28 @@ export class TasteGraph {
     }
 
     this.relaxCollisions();
+    this.center();
+  }
+
+  /** 把图形的重心移到原点，缩放时才是绕着正中放大 */
+  center() {
+    if (!this.nodes.length) return;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (const node of this.nodes) {
+      cx += node.x;
+      cy += node.y;
+      cz += node.z;
+    }
+    cx /= this.nodes.length;
+    cy /= this.nodes.length;
+    cz /= this.nodes.length;
+    for (const node of this.nodes) {
+      node.x -= cx;
+      node.y -= cy;
+      node.z -= cz;
+    }
   }
 
   /** 把挨得太近的球推开，标签才不会糊成一坨 */
@@ -241,7 +266,7 @@ export class TasteGraph {
         for (let j = i + 1; j < nodes.length; j += 1) {
           const a = nodes[i];
           const b = nodes[j];
-          const minDist = this.radiusOf(a) + this.radiusOf(b) + 16;
+          const minDist = this.radiusOf(a) + this.radiusOf(b) + 30;
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const dz = b.z - a.z;
@@ -257,6 +282,41 @@ export class TasteGraph {
         }
       }
     }
+  }
+
+  /* ---------------- 海报背景 ---------------- */
+
+  /** 用看过的片的海报拼一层磨砂背景，并每隔几秒随机换一张 */
+  setBackground(posters = []) {
+    const root = this.bgRoot;
+    if (!root) return;
+    this.bgPool = posters.filter(Boolean);
+    if (!this.bgPool.length) return;
+
+    const TILES = 18;
+    root.innerHTML = "";
+    this.bgTiles = [];
+    for (let i = 0; i < TILES; i += 1) {
+      const span = document.createElement("span");
+      span.style.backgroundImage = `url("${this.bgPool[i % this.bgPool.length]}")`;
+      root.appendChild(span);
+      this.bgTiles.push(span);
+    }
+
+    clearInterval(this.bgTimer);
+    this.bgTimer = setInterval(() => this.shuffleBackground(), 3600);
+  }
+
+  shuffleBackground() {
+    if (!this.bgTiles?.length || this.bgPool.length < 2) return;
+    const tile = this.bgTiles[Math.floor(Math.random() * this.bgTiles.length)];
+    const poster = this.bgPool[Math.floor(Math.random() * this.bgPool.length)];
+    // 先淡出，换图后再淡入
+    tile.style.opacity = "0.15";
+    setTimeout(() => {
+      tile.style.backgroundImage = `url("${poster}")`;
+      tile.style.opacity = "1";
+    }, 320);
   }
 
   /* ---------------- 渲染 ---------------- */
@@ -317,12 +377,14 @@ export class TasteGraph {
     const y1 = node.y * cosP - z1 * sinP;
     const z2 = node.y * sinP + z1 * cosP;
 
-    const f = 900 * this.zoom;
-    const scale = f / (f + z2 + 600);
+    // 透视只做远近衰减；缩放单独乘，保证「放大 N 倍」就是 N 倍
+    const f = 900;
+    const persp = f / (f + z2 + 500);
+    const zoom = this.zoom;
     return {
-      x: this.width / 2 + x1 * scale,
-      y: this.height / 2 + y1 * scale,
-      scale,
+      x: this.width / 2 + x1 * persp * zoom,
+      y: this.height / 2 + y1 * persp * zoom,
+      scale: persp * Math.min(2.2, Math.max(0.45, zoom)),
       depth: z2,
     };
   }
@@ -427,7 +489,7 @@ export class TasteGraph {
 
       const showLabel = node.id === focus || neighbors.has(node.id) || r > 8;
       if (showLabel) {
-        const size = Math.max(10, Math.min(15, r * 0.9));
+        const size = Math.max(11, Math.min(16, r * 0.82));
         ctx.font = `600 ${size}px "Segoe UI", "PingFang SC", system-ui, sans-serif`;
         const width = ctx.measureText(node.label).width;
         const ly = p.y + r + size * 0.9;
@@ -576,6 +638,7 @@ export class TasteGraph {
 
   destroy() {
     this.stop();
+    clearInterval(this.bgTimer);
     this._resizeObserver.disconnect();
   }
 }

@@ -1,7 +1,7 @@
 /* 主逻辑：路由、刷片、片库、搜索、详情、设置、云同步 */
 
 import { featuresOf, store } from "./store.js";
-import { Tmdb } from "./tmdb.js";
+import { Tmdb, img } from "./tmdb.js";
 import { FeedEngine } from "./feed.js";
 import * as api from "./api.js";
 import {
@@ -578,12 +578,14 @@ function ensureTaste() {
     app.taste.graph = new TasteGraph(canvas, {
       store,
       genreName: app.taste.genreName,
+      bgRoot: qs("#tasteBg"),
     });
     app.taste.graph.onSelect = (id) => {
       const detail = qs("#tasteDetail");
       if (detail) detail.textContent = id ? app.taste.graph.describe(id) : "";
     };
     app.taste.graph.rebuild();
+    app.taste.graph.setBackground(posterPool());
     app.taste.graph.start();
   } else {
     app.taste.genreName = { ...app.genreName };
@@ -627,6 +629,14 @@ async function backfillCountries() {
     app.taste.backfilling = false;
     paintTasteHint();
   }
+}
+
+/** 海报池：优先看过的，不够就用想看的补 */
+function posterPool() {
+  const watched = store.watched().map((e) => e.poster).filter(Boolean);
+  const wish = store.byStatus("wish").map((e) => e.poster).filter(Boolean);
+  const all = [...watched, ...wish].map((p) => img.poster(p, "w185"));
+  return all.slice(0, 60);
 }
 
 function paintTasteHint() {
@@ -946,6 +956,7 @@ function bindStore() {
     if (app.view === "taste" && app.taste.graph) {
       app.taste.graph.genreName = { ...app.genreName };
       app.taste.graph.rebuild();
+      app.taste.graph.setBackground(posterPool());
       app.taste.graph.draw();
       paintTasteHint();
     }

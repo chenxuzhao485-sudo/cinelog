@@ -16,7 +16,53 @@
   }
 </script>
 <link rel="stylesheet" href="./styles.css" />
-</head>
+<style>
+  /* 口味星系：整屏 + 海报磨砂背景（只作用于这个视图，不影响其它页面） */
+  #view-taste { padding-bottom: 10px; }
+  #tasteStage {
+    position: relative;
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+    height: calc(100vh - 150px);
+    min-height: 420px;
+    overflow: hidden;
+    background: #0b0d12;
+  }
+  #tasteBg {
+    position: absolute;
+    inset: -8%;
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    grid-auto-rows: 1fr;
+    gap: 0;
+    filter: blur(14px) saturate(1.35) brightness(1.15);
+    opacity: 1;
+    pointer-events: none;
+  }
+  #tasteBg span {
+    background-size: cover;
+    background-position: center;
+    transition: opacity 0.9s ease;
+  }
+  #tasteStage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(78% 68% at 50% 48%, rgba(11, 13, 18, 0.12), rgba(11, 13, 18, 0.55) 82%),
+      linear-gradient(180deg, rgba(11, 13, 18, 0.18), rgba(11, 13, 18, 0.5));
+  }
+  #tasteCanvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    z-index: 1;
+  }
+</style></head>
 <body>
 <a class="skip-link" href="#main">跳到主内容</a>
 
@@ -191,8 +237,9 @@
   <section class="view" id="view-taste" role="tabpanel" aria-label="口味星系" hidden>
     <h1 class="view-title">口味星系</h1>
     <p class="status" id="tasteHint">拖动旋转 · 滚轮缩放 · 点击节点查看</p>
-    <div id="tasteStage" style="position:relative;width:100%;height:min(68vh,560px);border-radius:16px;overflow:hidden;background:radial-gradient(60% 80% at 50% 0%,rgba(91,157,255,0.08),transparent 70%)">
-      <canvas id="tasteCanvas" style="display:block;width:100%;height:100%;touch-action:none"></canvas>
+    <div id="tasteStage">
+      <div id="tasteBg" aria-hidden="true"></div>
+      <canvas id="tasteCanvas"></canvas>
     </div>
     <p class="hint" id="tasteDetail" style="min-height:22px;margin-top:10px"></p>
   </section>

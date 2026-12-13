@@ -52,6 +52,9 @@ export class TasteGraph {
     this.yaw = 0.4;
     this.pitch = -0.25;
     this.zoom = 1;
+    this.vYaw = 0; // 松手后的角速度
+    this.vPitch = 0;
+    this.dragging = false;
     this.autoRotate = true;
     this.lastTouch = 0;
 
@@ -148,9 +151,9 @@ export class TasteGraph {
       maxX = Math.max(maxX, Math.abs(p.x - this.width / 2));
       maxY = Math.max(maxY, Math.abs(p.y - this.height / 2));
     }
-    const target = Math.min(this.width, this.height) * 0.4;
+    const target = Math.min(this.width, this.height) * 0.46;
     const next = target / Math.max(maxX, maxY);
-    this.zoom = Math.max(0.55, Math.min(2.4, next));
+    this.zoom = Math.max(0.7, Math.min(3.2, next));
     if (!Number.isFinite(this.zoom)) this.zoom = saved;
   }
 
@@ -279,8 +282,16 @@ export class TasteGraph {
     const tick = () => {
       if (!this.running) return;
       this.frame += 1;
-      if (this.autoRotate && Date.now() - this.lastTouch > 2500) {
-        this.yaw += 0.0022;
+      // 惯性：松手后继续转，慢慢停下来
+      if (!this.dragging && (Math.abs(this.vYaw) > 1e-4 || Math.abs(this.vPitch) > 1e-4)) {
+        this.yaw += this.vYaw;
+        this.pitch = Math.max(-1.2, Math.min(1.2, this.pitch + this.vPitch));
+        this.vYaw *= 0.955;
+        this.vPitch *= 0.955;
+        if (Math.abs(this.vYaw) < 1e-4) this.vYaw = 0;
+        if (Math.abs(this.vPitch) < 1e-4) this.vPitch = 0;
+      } else if (this.autoRotate && !this.dragging && Date.now() - this.lastTouch > 3000) {
+        this.yaw += 0.0012;
       }
       this.draw();
       this.raf = requestAnimationFrame(tick);
@@ -317,7 +328,7 @@ export class TasteGraph {
   }
 
   radiusOf(node) {
-    return 6 + Math.sqrt(node.weight / this.maxWeight) * 22;
+    return 10 + Math.sqrt(node.weight / this.maxWeight) * 30;
   }
 
   draw() {
@@ -374,19 +385,43 @@ export class TasteGraph {
       const r = this.radiusOf(node) * p.scale;
       const alpha = dim ? 0.18 : Math.max(0.35, Math.min(1, p.scale));
 
-      const grad = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, r * 0.1, p.x, p.y, r);
-      grad.addColorStop(0, `rgba(${color.glow},${alpha})`);
-      grad.addColorStop(1, `rgba(${color.glow},${alpha * 0.35})`);
+      // 外发光：一圈柔光，让球"浮"起来
+      const halo = ctx.createRadialGradient(p.x, p.y, r * 0.6, p.x, p.y, r * 2.1);
+      halo.addColorStop(0, `rgba(${color.glow},${alpha * 0.22})`);
+      halo.addColorStop(1, `rgba(${color.glow},0)`);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 2.1, 0, TAU);
+      ctx.fillStyle = halo;
+      ctx.fill();
+
+      // 球体：左上高光 → 本色 → 边缘压暗，做出立体感
+      const grad = ctx.createRadialGradient(p.x - r * 0.38, p.y - r * 0.42, r * 0.06, p.x, p.y, r * 1.02);
+      grad.addColorStop(0, `rgba(255,255,255,${alpha * 0.92})`);
+      grad.addColorStop(0.22, `rgba(${color.glow},${alpha})`);
+      grad.addColorStop(0.72, `rgba(${color.base === undefined ? color.glow : color.glow},${alpha * 0.75})`);
+      grad.addColorStop(1, `rgba(${color.glow},${alpha * 0.28})`);
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, TAU);
       ctx.fillStyle = grad;
       ctx.fill();
 
+      // 边缘高光，模拟球面反光
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r - 0.5, 0, TAU);
+      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.16})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
       if (node.id === focus) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r + 4, 0, TAU);
-        ctx.strokeStyle = "#e9edf6";
-        ctx.lineWidth = 1.5;
+        ctx.arc(p.x, p.y, r + 5, 0, TAU);
+        ctx.strokeStyle = "rgba(233,237,246,0.9)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 11, 0, TAU);
+        ctx.strokeStyle = "rgba(233,237,246,0.18)";
+        ctx.lineWidth = 1;
         ctx.stroke();
       }
 
@@ -400,8 +435,11 @@ export class TasteGraph {
         const important = node.id === focus || neighbors.has(node.id);
         if (important || !overlapsAny(rect, placed)) {
           placed.push(rect);
-          ctx.fillStyle = dim ? "rgba(233,237,246,0.25)" : "rgba(233,237,246,0.92)";
+          ctx.shadowColor = "rgba(6,8,12,0.9)";
+          ctx.shadowBlur = 6;
+          ctx.fillStyle = dim ? "rgba(233,237,246,0.28)" : "rgba(240,244,252,0.96)";
           ctx.fillText(node.label, p.x, ly);
+          ctx.shadowBlur = 0;
         }
       }
     }
@@ -418,6 +456,9 @@ export class TasteGraph {
 
     const down = (event) => {
       dragging = true;
+      this.dragging = true;
+      this.vYaw = 0;
+      this.vPitch = 0;
       moved = 0;
       lastX = event.clientX;
       lastY = event.clientY;
@@ -435,6 +476,9 @@ export class TasteGraph {
         moved += Math.abs(dx) + Math.abs(dy);
         this.yaw += dx * 0.006;
         this.pitch = Math.max(-1.2, Math.min(1.2, this.pitch + dy * 0.005));
+        // 记录瞬时角速度，松手后按这个继续转
+        this.vYaw = this.vYaw * 0.6 + dx * 0.006 * 0.4;
+        this.vPitch = this.vPitch * 0.6 + dy * 0.005 * 0.4;
       } else {
         const hit = this.pick(event);
         this.hovered = hit?.id || null;
@@ -444,12 +488,19 @@ export class TasteGraph {
 
     const up = (event) => {
       if (dragging && moved < 6) {
+        // 单击不算拖拽：清掉惯性，别让点一下之后球还在转
+        this.vYaw = 0;
+        this.vPitch = 0;
         const hit = this.pick(event);
         this.selected = hit && hit.id !== this.selected ? hit.id : null;
         this.onSelect?.(this.selected);
       }
       dragging = false;
+      this.dragging = false;
       this.lastTouch = Date.now();
+      // 拖得越多，松手后滑得越久（但有个上限）
+      this.vYaw = Math.max(-0.12, Math.min(0.12, this.vYaw * 1.6));
+      this.vPitch = Math.max(-0.1, Math.min(0.1, this.vPitch * 1.6));
     };
 
     canvas.addEventListener("pointerdown", down);
@@ -465,7 +516,7 @@ export class TasteGraph {
       (event) => {
         event.preventDefault();
         this.lastTouch = Date.now();
-        this.zoom = Math.max(0.45, Math.min(2.6, this.zoom * (event.deltaY > 0 ? 0.92 : 1.08)));
+        this.zoom = Math.max(0.5, Math.min(7, this.zoom * (event.deltaY > 0 ? 0.9 : 1.12)));
       },
       { passive: false },
     );
@@ -485,7 +536,7 @@ export class TasteGraph {
       const [a, b] = event.touches;
       const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       if (pinch) {
-        this.zoom = Math.max(0.45, Math.min(2.6, this.zoom * (distance / pinch)));
+        this.zoom = Math.max(0.5, Math.min(7, this.zoom * (distance / pinch)));
       }
       pinch = distance;
     });

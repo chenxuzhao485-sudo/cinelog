@@ -46,7 +46,18 @@
       autocomplete="current-password"
       required
     />
+    <input
+      class="input gate__input"
+      id="gateInvite"
+      type="text"
+      placeholder="邀请码（选填）"
+      aria-label="邀请码"
+      autocapitalize="none"
+      spellcheck="false"
+      hidden
+    />
     <button class="btn btn--primary gate__submit" id="gateSubmit" type="submit">进入</button>
+    <button class="gate__switch" id="gateSwitch" type="button">没有账号？创建一个</button>
     <p class="gate__err" id="gateErr" role="alert"></p>
     <p class="gate__tip">账号由站长分配。数据存在云端，换设备登录同一个账号就能接着刷。</p>
   </form>

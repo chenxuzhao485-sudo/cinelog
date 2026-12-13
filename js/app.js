@@ -841,6 +841,32 @@ function hideGate() {
 function wireGate() {
   const form = qs("#gateForm");
   if (!form) return;
+
+  const switchBtn = qs("#gateSwitch");
+  const inviteInput = qs("#gateInvite");
+  let mode = "login";
+
+  const applyMode = () => {
+    const submit = qs("#gateSubmit");
+    if (submit) submit.textContent = mode === "register" ? "创建并进入" : "进入";
+    if (switchBtn) switchBtn.textContent = mode === "register" ? "已有账号？去登录" : "没有账号？创建一个";
+    if (inviteInput) inviteInput.hidden = mode !== "register";
+    const tip = qs(".gate__tip");
+    if (tip) {
+      tip.textContent =
+        mode === "register"
+          ? "用户名用 3-20 位小写字母、数字或下划线，口令至少 6 位。数据存在云端，换设备登录同一个账号就能接着刷。"
+          : "账号由站长分配，也可以自己创建。数据存在云端，换设备登录同一个账号就能接着刷。";
+    }
+    const err = qs("#gateErr");
+    if (err) err.textContent = "";
+  };
+
+  switchBtn?.addEventListener("click", () => {
+    mode = mode === "login" ? "register" : "login";
+    applyMode();
+  });
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const userInput = qs("#gateUser");
@@ -856,12 +882,16 @@ function wireGate() {
     if (btn) btn.disabled = true;
     if (err) err.textContent = "";
     try {
-      await api.login(user, password);
+      if (mode === "register") {
+        await api.register(user, password, qs("#gateInvite")?.value.trim() || "");
+      } else {
+        await api.login(user, password);
+      }
       store.load(api.getUser());
       hideGate();
       await startShared();
     } catch (e) {
-      if (err) err.textContent = e.message || "登录失败";
+      if (err) err.textContent = e.message || (mode === "register" ? "创建失败" : "登录失败");
     } finally {
       if (btn) btn.disabled = false;
     }

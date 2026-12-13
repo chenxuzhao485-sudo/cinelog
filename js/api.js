@@ -96,6 +96,16 @@ export async function login(user, password) {
   return json;
 }
 
+/** 自注册账号，成功后自动登录 */
+export async function register(user, password, invite = "") {
+  const json = await call({ action: "register", user, password, invite });
+  if (json?.token) {
+    setToken(json.token);
+    setUser(json.user || user);
+  }
+  return json;
+}
+
 /** 拉取共享片库 */
 export async function pull() {
   const token = getToken();

@@ -180,13 +180,19 @@ async function ghFetch(path, init = {}) {
 }
 
 function emptyDb() {
-  return { version: 3, users: {}, updatedAt: 0 };
+  return { version: 4, users: {}, accounts: {}, updatedAt: 0 };
 }
 
 function normalizeDb(raw) {
   const db = emptyDb();
   if (!raw || typeof raw !== "object") return db;
   db.updatedAt = Number(raw.updatedAt) || 0;
+  const accounts = raw.accounts && typeof raw.accounts === "object" ? raw.accounts : {};
+  for (const [name, rec] of Object.entries(accounts)) {
+    const uid = normalizeUser(name);
+    if (!uid || !rec || !rec.hash || !rec.salt) continue;
+    db.accounts[uid] = { salt: String(rec.salt), hash: String(rec.hash), c: Number(rec.c) || 0 };
+  }
   const users = raw.users && typeof raw.users === "object" ? raw.users : {};
   for (const [name, slice] of Object.entries(users)) {
     const uid = normalizeUser(name);
@@ -563,20 +569,83 @@ async function proxyTmdbBatch(list) {
 }
 /* ============================ 业务动作 ============================ */
 
-async function handleLogin(body) {
-  const accounts = loadAccounts();
-  if (!Object.keys(accounts).length) return fail(500, "服务端还没配置账号（环境变量 ACCOUNTS）");
+/* ---------- 口令哈希（自注册账号用；环境变量里的老账号仍是明文） ---------- */
 
+const SCRYPT_LEN = 32;
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), String(salt), SCRYPT_LEN).toString("hex");
+}
+
+function checkHashed(password, rec) {
+  try {
+    return safeEqual(hashPassword(password, rec.salt), rec.hash);
+  } catch {
+    return false;
+  }
+}
+
+async function handleLogin(body) {
   const uid = normalizeUser(body.user);
   const password = String(body.password || "");
   if (!uid) return fail(400, "请输入用户名");
   if (!password) return fail(400, "请输入口令");
 
-  const expected = accounts[uid];
-  if (!expected || !safeEqual(password, expected)) return fail(401, "用户名或口令不对");
+  const envAccounts = loadAccounts();
+  const seeded = envAccounts[uid];
+  let passOk = false;
+
+  if (seeded) {
+    passOk = safeEqual(password, seeded);
+  } else {
+    try {
+      const db = await readDb();
+      const rec = db.accounts[uid];
+      if (rec) passOk = checkHashed(password, rec);
+    } catch {
+      passOk = false;
+    }
+  }
+
+  if (!passOk) return fail(401, "用户名或口令不对");
 
   const exp = Date.now() + TOKEN_TTL_MS;
   return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid });
+}
+
+/** 自注册：邀请码可选（设了环境变量 INVITE_CODE 就必须带对） */
+async function handleRegister(body) {
+  const uid = normalizeUser(body.user);
+  const password = String(body.password || "");
+  if (!/^[a-z0-9_]{3,20}$/.test(uid)) return fail(400, "用户名用 3-20 位小写字母、数字或下划线");
+  if (password.length < 6) return fail(400, "口令至少 6 位");
+
+  const invite = String(process.env.INVITE_CODE || "").trim();
+  if (invite && String(body.invite || "").trim() !== invite) return fail(403, "邀请码不对");
+
+  if (loadAccounts()[uid]) return fail(409, "这个用户名已经有人用了");
+
+  let db;
+  try {
+    db = await readDb();
+  } catch {
+    return fail(500, "云端存储暂时不可用，稍后再试");
+  }
+
+  if (db.accounts[uid]) return fail(409, "这个用户名已经有人用了");
+  if (Object.keys(db.accounts).length >= 100) return fail(403, "人数已满，找站长开号");
+
+  const salt = crypto.randomBytes(16).toString("hex");
+  db.accounts[uid] = { salt, hash: hashPassword(password, salt), c: Date.now() };
+  db.updatedAt = Date.now();
+  try {
+    await writeDb(db);
+  } catch {
+    return fail(500, "云端存储暂时不可用，稍后再试");
+  }
+
+  const exp = Date.now() + TOKEN_TTL_MS;
+  return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, created: true });
 }
 
 async function handlePull(token) {
@@ -643,6 +712,8 @@ exports.main = async (event) => {
         return health();
       case "login":
         return await handleLogin(body);
+      case "register":
+        return await handleRegister(body);
       case "pull":
         return await handlePull(token);
       case "push":

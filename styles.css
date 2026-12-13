@@ -564,6 +564,12 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
 
 .gate__err { min-height: 18px; margin: 0; color: var(--danger); font-size: 13px; }
 
+.gate__switch {
+  margin: 2px 0 0; padding: 4px; border: 0; background: none; cursor: pointer;
+  color: var(--accent); font: inherit; font-size: 13px;
+}
+.gate__switch:hover { text-decoration: underline; }
+
 .gate__tip { margin: 8px 0 0; color: var(--muted-2); font-size: 12px; line-height: 1.6; }
 
 @media (max-width: 480px) {

@@ -632,6 +632,27 @@ function quotaOf(uid, db, role) {
 }
 
 /** 管理员：看有哪些人注册了、各自收了多少部 */
+/** 管理员：删掉某个账号（连同他的片库） */
+async function handleDeleteUser(body, token) {
+  const auth = verifyToken(token);
+  if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+
+  const db = await readDb();
+  if (roleOfUser(auth.user, db) !== "admin") return fail(403, "只有管理员能删号");
+
+  const uid = normalizeUser(body.user);
+  if (!uid) return fail(400, "要删谁？");
+  if (uid === auth.user) return fail(400, "不能删自己");
+  if (ADMIN_USERS.includes(uid)) return fail(400, "不能删管理员");
+  if (!db.accounts[uid]) return fail(404, "没有这个账号");
+
+  delete db.accounts[uid];
+  delete db.users[uid];
+  db.updatedAt = Date.now();
+  await writeDb(db);
+  return send(200, { ok: true, deleted: uid });
+}
+
 async function handleUsers(token) {
   const auth = verifyToken(token);
   if (!auth.ok) return fail(401, "登录已过期，请重新登录");
@@ -824,6 +845,8 @@ exports.main = async (event) => {
         return await handlePush(body, token);
       case "translate":
         return await handleTranslate(body, token);
+      case "deluser":
+        return await handleDeleteUser(body, token);
       case "users":
         return await handleUsers(token);
       case "spotlight":

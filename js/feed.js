@@ -270,8 +270,10 @@ export class FeedEngine {
     if (!genres.length) return [];
 
     const excludeShown = new Set(this.shown);
+    // 片库里的（含「不想看」）+ 墓碑（被移除的）都不该再出现
     const library = new Set();
     for (const entry of this.store.all()) library.add(entry.key);
+    for (const key of Object.keys(this.store.state?.removed || {})) library.add(key);
     const exclude = new Set([...excludeShown, ...library]);
 
     // 探索位也要遵守当前的刷片范围，否则选了「电影」还是会冒出剧集
@@ -380,8 +382,10 @@ export class FeedEngine {
   async collect(taste) {
     const topGenresList = taste.samples ? topGenres(taste, 3) : [];
     const excludeShown = new Set(this.shown);
+    // 片库里的（含「不想看」）+ 墓碑（被移除的）都不该再出现
     const library = new Set();
     for (const entry of this.store.all()) library.add(entry.key);
+    for (const key of Object.keys(this.store.state?.removed || {})) library.add(key);
     const exclude = new Set([...excludeShown, ...library]);
 
     const buckets = [];

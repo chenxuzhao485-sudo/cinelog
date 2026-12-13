@@ -21,7 +21,7 @@ import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
 import { TasteGraph } from "./taste-graph.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
-import { queryTag, resolveToTmdb } from "./anilist.js";
+import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
@@ -579,8 +579,14 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       const tagId = [...s.tags][0];
       const tagLabel = TAGS.find((x) => x.id === tagId)?.label || tagId;
       if (status) status.textContent = "正在从 AniList 取片…";
-      const data = await queryTag(tagId, s.page);
-      s.items = data.items;
+      // 排序：搜索页的三个选项映射到 AniList 的本地排序键
+      const sortKey = s.sort === "vote_average.desc" ? "score" : s.sort === "primary_release_date.desc" ? "year" : "popularity";
+      const data = await queryTag(tagId, s.page, { sort: sortKey });
+
+      // 用 TMDB 补中文标题和海报（一次批量请求）
+      const enriched = await enrichWithTmdb(data.items, (reqs) => api.tmdbBatch(reqs)).catch(() => data.items);
+
+      s.items = enriched;
       s.totalPages = data.totalPages;
       if (status) {
         status.textContent = data.total
@@ -1404,6 +1410,22 @@ function bindEvents() {
   }
   qs("#btnSettings").addEventListener("click", () => openSettings());
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
+
+  qs("#tasteFilter")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-taste-kind]");
+    if (!btn) return;
+    for (const other of qsa("#tasteFilter .seg")) other.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-pressed", "true");
+    const graph = app.taste.graph;
+    if (graph) {
+      graph.filter = btn.dataset.tasteKind;
+      graph.selected = null;
+      graph.hovered = null;
+      graph.rebuild();
+      graph.draw();
+    }
+    renderTastePanel(null);
+  });
 
   qs("#tastePanelClose")?.addEventListener("click", () => {
     const graph = app.taste.graph;

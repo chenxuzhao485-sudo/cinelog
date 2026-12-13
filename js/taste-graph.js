@@ -32,6 +32,13 @@ const KIND_COLOR = {
   decade: { base: "#35d07f", glow: "53,208,127" },
 };
 
+/** 影谱的星系范围：全部 / 电影 / 剧集 / 动漫（动画分类 id 16） */
+function matchTasteFilter(entry, kind) {
+  if (!kind || kind === "all") return true;
+  if (kind === "anime") return ((entry?.features?.genres || []).map(Number)).includes(16);
+  return entry?.type === kind;
+}
+
 /* 球体配色：从本色推出一组由亮到暗的色阶，做出体积感 */
 const SPHERE_TONES = new Map();
 
@@ -69,6 +76,7 @@ export class TasteGraph {
     this.ctx = canvas.getContext("2d");
     this.store = store;
     this.genreName = genreName;
+    this.filter = "all"; // all | movie | tv | anime
 
     this.nodes = [];
     this.edges = [];
@@ -117,7 +125,7 @@ export class TasteGraph {
       return id;
     };
 
-    for (const entry of this.store.tastingEntries()) {
+    for (const entry of this.store.tastingEntries().filter((e) => matchTasteFilter(e, this.filter))) {
       const f = entry.features;
       if (!f) continue;
       const w = entry.status === "watched" ? (entry.rating > 0 ? 0.5 + entry.rating / 10 : 1) : 0.5;

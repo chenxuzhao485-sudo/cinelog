@@ -154,9 +154,11 @@ export class TasteGraph {
       maxX = Math.max(maxX, Math.abs(p.x - this.width / 2));
       maxY = Math.max(maxY, Math.abs(p.y - this.height / 2));
     }
-    const target = Math.min(this.width, this.height) * 0.42;
-    const next = target / Math.max(maxX, maxY);
+    // 按高度适配：横向已经被 aspect 拉开了，再按宽度算会把图缩小一倍
+    const target = this.height * 0.44;
+    const next = target / maxY;
     this.zoom = Math.max(0.7, Math.min(6, next));
+    this.maxXAtFit = maxX;
     if (!Number.isFinite(this.zoom)) this.zoom = saved;
   }
 
@@ -286,39 +288,43 @@ export class TasteGraph {
 
   /* ---------------- 海报背景 ---------------- */
 
-  /** 用看过的片的海报拼一层磨砂背景，并每隔几秒随机换一张 */
+  /** 用看过的片的海报做整屏磨砂背景，两层交替，每几秒换一张 */
   setBackground(posters = []) {
     const root = this.bgRoot;
     if (!root) return;
     this.bgPool = posters.filter(Boolean);
     if (!this.bgPool.length) return;
 
-    const TILES = 18;
-    root.innerHTML = "";
-    this.bgTiles = [];
-    for (let i = 0; i < TILES; i += 1) {
-      const span = document.createElement("span");
-      span.style.backgroundImage = `url("${this.bgPool[i % this.bgPool.length]}")`;
-      root.appendChild(span);
-      this.bgTiles.push(span);
-    }
+    const layers = [...root.querySelectorAll("b")];
+    if (!layers.length) return;
+    this.bgLayers = layers;
+    this.bgIndex = 0;
+
+    // 先铺一张，立刻可见
+    layers[0].style.backgroundImage = `url("${this.pickPoster()}")`;
+    layers[0].classList.add("on");
 
     clearInterval(this.bgTimer);
-    this.bgTimer = setInterval(() => this.shuffleBackground(), 3600);
+    this.bgTimer = setInterval(() => this.nextBackground(), 5200);
   }
 
-  shuffleBackground() {
-    if (!this.bgTiles?.length || this.bgPool.length < 2) return;
-    const tile = this.bgTiles[Math.floor(Math.random() * this.bgTiles.length)];
-    const poster = this.bgPool[Math.floor(Math.random() * this.bgPool.length)];
-    // 先淡出，换图后再淡入
-    tile.style.opacity = "0.15";
-    setTimeout(() => {
-      tile.style.backgroundImage = `url("${poster}")`;
-      tile.style.opacity = "1";
-    }, 320);
+  pickPoster() {
+    if (!this.bgPool.length) return "";
+    return this.bgPool[Math.floor(Math.random() * this.bgPool.length)];
   }
 
+  nextBackground() {
+    const layers = this.bgLayers;
+    if (!layers?.length || this.bgPool.length < 2) return;
+    const current = layers.find((el) => el.classList.contains("on")) || layers[0];
+    const next = layers.find((el) => el !== current) || layers[0];
+
+    next.style.backgroundImage = `url("${this.pickPoster()}")`;
+    // 强制回流，保证过渡从 0 开始
+    void next.offsetWidth;
+    next.classList.add("on");
+    current.classList.remove("on");
+  }
   /* ---------------- 渲染 ---------------- */
 
   resize() {
@@ -328,6 +334,7 @@ export class TasteGraph {
     const h = Math.max(280, parent.clientHeight || 420);
     this.width = w;
     this.height = h;
+    this.aspect = Math.max(1, Math.min(1.9, w / h));
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = `${w}px`;
@@ -381,8 +388,9 @@ export class TasteGraph {
     const f = 900;
     const persp = f / (f + z2 + 500);
     const zoom = this.zoom;
+    const aspect = this.aspect || 1;
     return {
-      x: this.width / 2 + x1 * persp * zoom,
+      x: this.width / 2 + x1 * persp * zoom * aspect,
       y: this.height / 2 + y1 * persp * zoom,
       scale: persp * Math.min(2.2, Math.max(0.45, zoom)),
       depth: z2,

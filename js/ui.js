@@ -189,7 +189,7 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
       ? `<a class="btn btn--small btn--ghost" href="https://www.imdb.com/title/${escapeHtml(details.imdb)}" target="_blank" rel="noopener">IMDb</a>`
       : "",
     details.trailer
-      ? `<a class="btn btn--small btn--ghost" href="https://www.youtube.com/watch?v=${escapeHtml(details.trailer.key)}" target="_blank" rel="noopener">预告片</a>`
+      ? `<button class="btn btn--small btn--ghost" type="button" data-trailer="${escapeHtml(details.trailer.key)}">预告片</button>`
       : "",
     `<a class="btn btn--small btn--ghost" href="https://www.themoviedb.org/${details.type}/${details.id}" target="_blank" rel="noopener">TMDB</a>`,
   ]

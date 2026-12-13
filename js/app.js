@@ -744,6 +744,47 @@ function renderSearchGrid() {
 
 /* ============================ 详情 ============================ */
 
+/** 预告片播放层：YouTube 内嵌 + B 站兜底（国内 YouTube 打不开） */
+function closeTrailer() {
+  document.querySelector(".trailer-layer")?.remove();
+  document.removeEventListener("keydown", escCloseTrailer);
+}
+
+function escCloseTrailer(event) {
+  if (event.key === "Escape") closeTrailer();
+}
+
+function openTrailer(key, details) {
+  closeTrailer();
+  const title = details?.title || details?.original || "";
+  const bili = encodeURIComponent(`${title} 预告片`);
+  const layer = document.createElement("div");
+  layer.className = "trailer-layer";
+  layer.innerHTML = `
+    <div class="trailer-layer__scrim" data-trailer-close="1"></div>
+    <div class="trailer-layer__inner">
+      <div class="trailer-layer__box">
+        <button class="trailer-layer__close" type="button" data-trailer-close="1" aria-label="关闭">✕</button>
+        <iframe
+          src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?autoplay=1&rel=0"
+          title="预告片"
+          allow="autoplay; encrypted-media; picture-in-picture"
+          allowfullscreen
+        ></iframe>
+      </div>
+      <p class="trailer-layer__foot">
+        打不开？<a href="https://www.bilibili.com/search?keyword=${bili}" target="_blank" rel="noopener">去 B 站搜</a>
+        <span>·</span>
+        <a href="https://www.youtube.com/watch?v=${encodeURIComponent(key)}" target="_blank" rel="noopener">YouTube</a>
+      </p>
+    </div>`;
+  document.body.appendChild(layer);
+  layer.addEventListener("click", (event) => {
+    if (event.target.closest("[data-trailer-close]")) closeTrailer();
+  });
+  document.addEventListener("keydown", escCloseTrailer);
+}
+
 /** 找到某个条目在页面上的海报图，用于共享元素转场 */
 function posterFor(key) {
   const k = String(key).replace(/"/g, '\\"');
@@ -824,6 +865,11 @@ async function openDetail(key) {
 function wireDetail(details) {
   const box = qs(".modal__box");
   if (!box) return;
+
+  const trailerBtn = box.querySelector("[data-trailer]");
+  if (trailerBtn) {
+    trailerBtn.addEventListener("click", () => openTrailer(trailerBtn.dataset.trailer, details));
+  }
 
   /** 详情 → 可入库的 item（带上推荐特征） */
   const detailItem = () => ({

@@ -284,13 +284,14 @@ export class Tmdb {
     return { items, page: data.page || page, totalPages: data.total_pages || 0, total: data.total_results || 0 };
   }
 
-  async discover({ type = "movie", genreIds = [], yearFrom = "", yearTo = "", sort = "popularity.desc", page = 1, maxVotes = 0, country = "", lang = "" } = {}) {
+  async discover({ type = "movie", genreIds = [], yearFrom = "", yearTo = "", sort = "popularity.desc", page = 1, maxVotes = 0, country = "", lang = "", keyword = "" } = {}) {
     const params = { page, include_adult: false, with_genres: genreIds };
     const dateField = type === "tv" ? "first_air_date" : "primary_release_date";
     if (yearFrom) params[`${dateField}.gte`] = `${yearFrom}-01-01`;
     if (yearTo) params[`${dateField}.lte`] = `${yearTo}-12-31`;
     if (country) params.with_origin_country = country;
     if (lang) params.with_original_language = lang;
+    if (keyword) params.with_keywords = keyword;
     params.sort_by = type === "tv" && sort === "primary_release_date.desc" ? "first_air_date.desc" : sort;
     if (sort === "vote_average.desc") params["vote_count.gte"] = type === "tv" ? 80 : 150;
     if (maxVotes) params["vote_count.lte"] = maxVotes;

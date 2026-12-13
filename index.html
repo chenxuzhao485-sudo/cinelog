@@ -137,6 +137,12 @@
     <div class="feed-topbar">
       <span class="feed-hint" id="feedHint">正在准备…</span>
       <div class="feed-topbar__actions">
+        <div class="segmented" id="feedKind" aria-label="刷片范围">
+          <button class="seg" data-kind="all" aria-pressed="true">全部</button>
+          <button class="seg" data-kind="movie" aria-pressed="false">电影</button>
+          <button class="seg" data-kind="tv" aria-pressed="false">剧集</button>
+          <button class="seg" data-kind="anime" aria-pressed="false">动漫</button>
+        </div>
         <button class="btn btn--ghost btn--small" id="btnFeedRefresh" type="button">换一批</button>
       </div>
     </div>
@@ -209,6 +215,7 @@
       <button class="seg" data-stype="multi" aria-pressed="true">全部</button>
       <button class="seg" data-stype="movie" aria-pressed="false">电影</button>
       <button class="seg" data-stype="tv" aria-pressed="false">剧集</button>
+      <button class="seg" data-stype="anime" aria-pressed="false">动漫</button>
     </div>
 
     <div class="filter-panel" id="searchFilters" aria-label="筛选"></div>

@@ -128,7 +128,8 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   padding: 8px 18px; max-width: 1180px; width: 100%; margin: 0 auto;
 }
 .feed-hint { font-size: 12.5px; color: var(--muted-2); }
-.feed-topbar__actions { display: flex; gap: 8px; }
+.feed-topbar__actions { display: flex; gap: 8px; align-items: center; }
+#feedKind .seg { padding: 5px 11px; }
 
 .feed {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
@@ -558,7 +559,10 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   .feed-card__rail { right: 10px; bottom: calc(96px + env(safe-area-inset-bottom)); gap: 14px; }
   .rail-btn svg { width: 42px; height: 42px; padding: 11px; }
   .rail-btn { font-size: 10px; }
-  .feed-topbar { padding: 6px 14px; }
+  .feed-topbar { padding: 6px 14px; flex-wrap: wrap; gap: 6px; }
+  .feed-hint { order: 2; width: 100%; }
+  .feed-topbar__actions { order: 1; width: 100%; justify-content: space-between; }
+  #feedKind .seg { padding: 5px 8px; font-size: 12px; }
   .view-title { font-size: 24px; }
   .toasts { top: 104px; }
   .filter-row__label { flex-basis: 40px; font-size: 12px; }

@@ -37,9 +37,16 @@ export class FeedEngine {
     this.exploredGenres = new Set(); // 最近探索过的类型，避免连着推同一个
     this.allGenres = []; // 全量类型表，供探索选型
     this.busy = false;
+    this.kind = "all"; // all | movie | tv | anime
   }
 
   reset() {
+    this.shown.clear();
+  }
+
+  /** 切换刷片范围；换了范围就当新的一轮，已刷记录清空 */
+  setKind(kind) {
+    this.kind = ["all", "movie", "tv", "anime"].includes(kind) ? kind : "all";
     this.shown.clear();
   }
 
@@ -277,7 +284,18 @@ export class FeedEngine {
       buckets.push(...related, ...discovered);
     }
 
-    return dedupe(
+    const kind = this.kind || "all";
+
+    // 动漫：TMDB 没有「动漫」分类，用「动画 genre 16 + anime 关键词 210024」圈定
+    if (kind === "anime") {
+      const [tvAnime, mvAnime] = await Promise.all([
+        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16], keyword: 210024 }), { items: [] }),
+        this.safe(() => this.tmdb.discover({ type: "movie", genreIds: [16], keyword: 210024 }), { items: [] }),
+      ]);
+      buckets.push(...tvAnime.items, ...mvAnime.items);
+    }
+
+    let list = dedupe(
       buckets.filter((item) => {
         if (!item || !item.key) return false;
         if (exclude.has(item.key)) return false;
@@ -286,6 +304,12 @@ export class FeedEngine {
         return true;
       }),
     );
+
+    if (kind === "movie") list = list.filter((x) => x.type === "movie");
+    else if (kind === "tv") list = list.filter((x) => x.type === "tv");
+    else if (kind === "anime") list = list.filter((x) => (x.genreIds || []).includes(16));
+
+    return list;
   }
 
   async safe(fn, fallback) {

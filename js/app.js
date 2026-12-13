@@ -410,14 +410,15 @@ async function runSearch({ reset = false, more = false } = {}) {
       res = await tmdb.search(s.q.trim(), { type: s.type === "multi" ? "multi" : s.type, page: s.page });
     } else {
       if (pruneGenres()) renderSearchFilters();
+      const isAnime = s.type === "anime";
       const selected = currentGenreIds();
-      const types = s.type === "multi" ? ["movie", "tv"] : [s.type];
+      const types = s.type === "multi" || isAnime ? ["movie", "tv"] : [s.type];
       const failures = [];
       const results = await Promise.all(
         types.map((t) => {
           // 该类型里没有选中的分类就整条跳过，避免拿错 id 查出一片空白
-          const ids = selected.filter((id) => genreIdSet(t).has(id));
-          if (selected.length && !ids.length) return { items: [], totalPages: 0 };
+          const ids = isAnime ? [16] : selected.filter((id) => genreIdSet(t).has(id));
+          if (!isAnime && selected.length && !ids.length) return { items: [], totalPages: 0 };
           return tmdb
             .discover({
               type: t,
@@ -428,6 +429,7 @@ async function runSearch({ reset = false, more = false } = {}) {
               page: s.page,
               country: s.country,
               lang: s.lang,
+              keyword: isAnime ? 210024 : "",
             })
             .catch((err) => {
               failures.push(err);
@@ -1004,6 +1006,15 @@ function bindEvents() {
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
+
+  for (const seg of qsa("#feedKind .seg")) {
+    seg.addEventListener("click", () => {
+      for (const other of qsa("#feedKind .seg")) other.setAttribute("aria-pressed", "false");
+      seg.setAttribute("aria-pressed", "true");
+      engine.setKind(seg.dataset.kind);
+      refreshFeed(true);
+    });
+  }
   qs("#btnPersonBack").addEventListener("click", () => setView(app.previousView || "feed"));
 
   // 手机手势：左滑跳过 / 右滑想看 / 长按详情
@@ -1116,6 +1127,7 @@ function bindEvents() {
       for (const other of qsa("#searchSeg .seg")) other.setAttribute("aria-pressed", "false");
       seg.setAttribute("aria-pressed", "true");
       app.search.type = seg.dataset.stype;
+      if (app.search.type === "anime") app.search.genre = "";
       pruneGenres();
       renderSearchFilters();
       runSearch({ reset: true });
@@ -1220,11 +1232,13 @@ function renderSearchFilters() {
 
   const s = app.search;
   const pool =
-    s.type === "tv"
-      ? app.genres.tv
-      : s.type === "movie"
-        ? app.genres.movie
-        : [...app.genres.movie, ...app.genres.tv];
+    s.type === "anime"
+      ? []
+      : s.type === "tv"
+        ? app.genres.tv
+        : s.type === "movie"
+          ? app.genres.movie
+          : [...app.genres.movie, ...app.genres.tv];
 
   const seen = new Set();
   const genres = [["", "全部"]];

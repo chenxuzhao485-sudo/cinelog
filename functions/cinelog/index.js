@@ -765,7 +765,15 @@ async function handlePull(token) {
   const auth = verifyToken(token);
   if (!auth.ok) return fail(401, "登录已过期，请重新登录");
   const db = await readDb();
-  return send(200, { ok: true, user: auth.user, state: db.users[auth.user] || emptySlice() });
+  // 带上角色和配额：刷新页面后前端只有 token，不重新登录也得知道自己是管理员
+  const role = roleOfUser(auth.user, db);
+  return send(200, {
+    ok: true,
+    user: auth.user,
+    role,
+    quota: quotaOf(auth.user, db, role),
+    state: db.users[auth.user] || emptySlice(),
+  });
 }
 
 async function handlePush(body, token) {

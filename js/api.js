@@ -156,6 +156,7 @@ export async function pull() {
   const token = getToken();
   if (!token) throw new ApiError("还没登录", { auth: true });
   const json = await call({ action: "pull", token });
+  setMe(json); // 刷新页面后靠这次调用恢复角色
   return json.state || null;
 }
 

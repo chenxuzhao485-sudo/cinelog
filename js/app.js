@@ -125,6 +125,7 @@ async function startShared() {
     updateRoleBadge();
     try {
       const remote = await api.pull();
+      updateRoleBadge();
       if (remote) {
         applyingRemote = true;
         store.merge(remote);

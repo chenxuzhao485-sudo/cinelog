@@ -205,6 +205,7 @@ function placeFeedMenu() {
   const base = inner.getBoundingClientRect();
   const rect = btn.getBoundingClientRect();
   menu.style.left = `${rect.left - base.left + rect.width / 2}px`;
+  menu.style.top = `${rect.bottom - base.top + 8}px`;
 }
 
 function setView(name) {

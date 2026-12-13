@@ -6,6 +6,15 @@
 
 ---
 
+## 仓库推送策略 · 2026-12-13
+
+- **GitHub（origin）**：每次提交都推，保持实时
+- **Gitee（gitee）**：只在**大版本节点**推一次，省事
+- `origin` 原来挂了两个 push URL（GitHub + Gitee），导致每次 `git push` 都双写；
+  现在拆开：`origin` 只有 GitHub，Gitee 单独作为 `gitee` 远端
+- 新增 `scripts/push.ps1`：默认只推 GitHub，加 `-Mirror` 才同步 Gitee
+- 本次已把 3.x 的全部提交同步到 Gitee 作为基线
+
 ## 3.0.28 · 2026-12-13
 
 **片库统计重新设计**

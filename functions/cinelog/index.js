@@ -232,10 +232,10 @@ async function readDb() {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
   if (!cachedGistId) return emptyDb();
 
-  // 同一个实例里 10 秒内的重复读取直接走内存：
+  // 同一个实例里 60 秒内的重复读取直接走内存：
   // 启动时 pull + push 常常连着来，每次都去 GitHub 拉一遍太慢
   const now = Date.now();
-  if (dbCache.value && now - dbCache.at < 10000) return dbCache.value;
+  if (dbCache.value && now - dbCache.at < 60000) return dbCache.value;
 
   try {
     const gist = await ghFetch(`/gists/${cachedGistId}`);

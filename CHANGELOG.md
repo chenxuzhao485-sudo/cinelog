@@ -5,6 +5,22 @@
 
 ---
 
+## 2.78 · 2026-12-13
+
+**云数据库能不能用：实测不能，缓存 TTL 拉到 60 秒**
+
+- 加了个临时探针 `dbping`，在云函数里真的去连了一次云数据库：
+
+  ```json
+  {"ok":false,"error":"missing secretId or secretKey of tencent cloud,
+   please set secretId and secretKey in config","code":"INVALID_PARAM"}
+  ```
+
+  结论：这个免费环境**不注入腾讯云凭据**，云函数用不了云数据库 / 云存储。
+  这就是当初数据放 GitHub Gist 的原因，不是随手选的
+- 探针已删除；`readDb()` 内存缓存 10s → **60s**（写操作仍即时失效）
+- 实测 `pull`：0.32s / 0.30s（先前是 2.27s）
+
 ## 2.76 · 2026-12-13
 
 **主页还是慢：先量了一遍，再对症下药**

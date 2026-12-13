@@ -347,12 +347,39 @@ function markCard(el, status) {
   scrollNext(el);
 }
 
+/** 自己控时长的滚动：浏览器的 smooth 在整屏 snap 容器里会拖得很虚 */
+function animateScroll(container, to, duration = 280) {
+  if (!container) return;
+  const from = container.scrollTop;
+  const delta = to - from;
+  if (Math.abs(delta) < 1) return;
+
+  const prevSnap = container.style.scrollSnapType;
+  container.style.scrollSnapType = "none";
+  const start = performance.now();
+  const ease = (t) => 1 - (1 - t) ** 3;
+
+  const step = (now) => {
+    const p = Math.min(1, (now - start) / duration);
+    container.scrollTop = from + delta * ease(p);
+    if (p < 1) {
+      requestAnimationFrame(step);
+    } else {
+      container.scrollTop = to;
+      container.style.scrollSnapType = prevSnap || "";
+    }
+  };
+  requestAnimationFrame(step);
+}
+
 function scrollNext(el) {
+  const box = qs("#feedScroller");
   const cards = qsa(".feed-card", qs("#feedTrack"));
   const index = cards.indexOf(el);
   const next = cards[index + 1];
-  if (next) {
-    next.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (next && box) {
+    const offset = next.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    animateScroll(box, offset, 280);
   } else if (app.view === "feed") {
     refreshFeed(false);
   }
@@ -1096,6 +1123,7 @@ function bindEvents() {
       seg.setAttribute("aria-pressed", "true");
       engine.setKind(seg.dataset.kind);
       app.feed.exhausted = false;
+      setFeedMenu(false);
       refreshFeed(true, { force: true });
     });
   }

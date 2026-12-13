@@ -195,7 +195,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 
 .feed {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  scroll-snap-type: y mandatory; scroll-behavior: smooth;
+  scroll-snap-type: y mandatory;
   overscroll-behavior-y: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;

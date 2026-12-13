@@ -1,4 +1,4 @@
-# 发布静态站到腾讯云托管
+﻿# 发布静态站到腾讯云托管
 #
 # 设计目标：
 #   1. 访问地址永远是 https://<域名>/ —— 版本号藏在资源路径里，地址栏不会变
@@ -40,6 +40,7 @@ if (Test-Path $iconSrc) {
     # 直接写字节，避免从只读目录继承来的 ACL 让上传失败
     [IO.File]::WriteAllBytes((Join-Path $iconDest $file.Name), [IO.File]::ReadAllBytes($file.FullName))
   }
+  # 图标按固定名字上传（改名时才换路径，用来绕 CDN 缓存）
 }
 
 # ---- 2) 根 index.html：指向本次版本的资源 ----

@@ -1463,7 +1463,6 @@ function wireGate() {
   };
 
   qs("#gateLoginBtn")?.addEventListener("click", () => showForm("login"));
-  qs("#gateRegisterBtn")?.addEventListener("click", () => showForm("register"));
 
   switchBtn?.addEventListener("click", () => {
     mode = mode === "login" ? "register" : "login";

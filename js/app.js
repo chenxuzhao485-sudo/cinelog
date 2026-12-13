@@ -21,6 +21,7 @@ import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
 import { TasteGraph } from "./taste-graph.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
+import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
 
 const tmdb = new Tmdb("server", {
@@ -1248,6 +1249,9 @@ function bindEvents() {
   qs("#moreBtn").addEventListener("click", () => runSearch({ more: true }));
 
   // 片库
+  // 原生下拉在深色页里太方正，换成玻璃浮层
+  enhanceSelects("#libType, #libGenre, #libSort");
+
   for (const seg of qsa("#libSeg .seg")) {
     seg.addEventListener("click", () => {
       for (const other of qsa("#libSeg .seg")) other.setAttribute("aria-pressed", "false");

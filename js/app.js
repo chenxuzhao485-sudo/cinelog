@@ -931,9 +931,11 @@ function openTagPicker() {
     await refreshFeed(true, { force: true });
   });
 }
-/** 某个标签下、你库里评分最高的几部片 */
+/** 某个标签下、你库里评分最高的几部片（只在该标签所在星系里找） */
 function tasteFilmsFor(id, limit = 4) {
-  const raw = id.includes("|") ? id.slice(id.indexOf("|") + 1) : id;
+  const pipe = id.indexOf("|");
+  const cluster = pipe >= 0 ? id.slice(0, pipe) : "";
+  const raw = pipe >= 0 ? id.slice(pipe + 1) : id;
   const sep = raw.indexOf(":");
   const kind = raw.slice(0, sep);
   const label = raw.slice(sep + 1);
@@ -943,6 +945,14 @@ function tasteFilmsFor(id, limit = 4) {
   const list = store.all().filter((entry) => {
     const f = entry.features;
     if (!f) return false;
+
+    // 同一部片只属于一个星系，跨星系的片不该出现在这个标签下
+    if (cluster) {
+      const genres = (f.genres || []).map(Number);
+      const own = genres.includes(16) ? "anime" : entry.type === "tv" ? "tv" : "movie";
+      if (own !== cluster) return false;
+    }
+
     if (kind === "country") return (f.countries || []).includes(label);
     if (kind === "decade") return f.decade === label;
     if (kind === "genre") return gid ? (f.genres || []).map(String).includes(String(gid)) : false;

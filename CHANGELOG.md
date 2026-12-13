@@ -5,6 +5,18 @@
 
 ---
 
+## 2.64 · 2026-12-13
+
+**拖动海报时被浏览器当成"拖图片"**
+
+- 原因：`<img>` 默认 `draggable="true"`，鼠标按下拖动会触发**原生图片拖拽**，
+  直接盖过 `pointerdown`，于是表盘不动、图片被拎出来
+- 三处一起拦：
+  1. `img` 加 `draggable="false"`
+  2. `.ring__card img` 加 `pointer-events: none` + `-webkit-user-drag: none` + `user-select: none`
+  3. 监听 `dragstart` 并 `preventDefault()`（兜底，防止别的浏览器仍触发）
+- 表盘容器也加了 `user-select: none`，避免拖动时选中文字
+
 ## 2.62 · 2026-12-13
 
 **登录页：引导语上移 + 海报表盘可拖动**

@@ -205,7 +205,7 @@ function normalize(m) {
     title,
     original: original !== title ? original : "",
     year: Number(m.seasonYear) || 0,
-    poster: m.coverImage?.extraLarge || m.coverImage?.large || "",
+    poster: m.coverImage?.large || m.coverImage?.extraLarge || "",
     backdrop: "",
     overview: stripHtml(m.description || ""),
     vote: m.averageScore ? Math.round((m.averageScore / 10) * 10) / 10 : 0,

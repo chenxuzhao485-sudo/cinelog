@@ -398,13 +398,41 @@ export class TasteGraph {
   }
 
   radiusOf(node) {
-    return 10 + Math.sqrt(node.weight / this.maxWeight) * 30;
+    return 3.5 + Math.sqrt(node.weight / this.maxWeight) * 10;
+  }
+
+  /** 星尘：固定种子生成一次，之后每帧只做视差位移 */
+  starsOnce() {
+    if (this.stars) return this.stars;
+    let seed = 20260113;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    this.stars = Array.from({ length: 180 }, () => ({
+      x: rnd(),
+      y: rnd(),
+      r: 0.4 + rnd() * 1.2,
+      a: 0.06 + rnd() * 0.3,
+      z: rnd(),
+    }));
+    return this.stars;
   }
 
   draw() {
     const ctx = this.ctx;
     if (!ctx) return;
     ctx.clearRect(0, 0, this.width, this.height);
+
+    // 深空星尘：随视角做轻微视差，给画面一个底
+    const px = Math.sin(this.yaw) * 26;
+    const py = Math.sin(this.pitch) * 16;
+    for (const s of this.starsOnce()) {
+      ctx.beginPath();
+      ctx.arc(s.x * this.width + px * s.z, s.y * this.height + py * s.z, s.r, 0, TAU);
+      ctx.fillStyle = `rgba(226,232,244,${s.a})`;
+      ctx.fill();
+    }
 
     if (!this.nodes.length) {
       ctx.fillStyle = "rgba(147,160,182,0.8)";
@@ -426,19 +454,21 @@ export class TasteGraph {
       }
     }
 
-    // 连线
+    // 连线：越远越淡，像天上的星桥
+    const fogOf = (depth) => Math.max(0.15, Math.min(1, 1 - (depth + 380) / 2600));
     for (const edge of this.edges) {
       const a = projected.get(edge.source);
       const b = projected.get(edge.target);
       if (!a || !b) continue;
+      const fog = fogOf((a.depth + b.depth) / 2);
       const dim = focus && edge.source !== focus && edge.target !== focus;
       const touched = focus && (edge.source === focus || edge.target === focus);
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
-      const alpha = dim ? 0.04 : Math.min(0.5, 0.08 + edge.weight * 0.05);
-      ctx.strokeStyle = touched ? "rgba(240,180,41,0.55)" : `rgba(150,170,210,${alpha})`;
-      ctx.lineWidth = Math.max(0.6, Math.min(3, edge.weight));
+      const alpha = (0.02 + Math.min(0.14, edge.weight * 0.02)) * fog * (dim ? 0.3 : 1);
+      ctx.strokeStyle = touched ? `rgba(120,170,255,${0.34 * fog})` : `rgba(150,170,210,${alpha})`;
+      ctx.lineWidth = Math.max(0.4, Math.min(1.2, edge.weight * 0.45)) * (touched ? 1.5 : 1);
       ctx.stroke();
     }
 
@@ -452,35 +482,31 @@ export class TasteGraph {
       const p = projected.get(node.id);
       const dim = focus && node.id !== focus && !neighbors.has(node.id);
       const color = KIND_COLOR[node.kind] || KIND_COLOR.genre;
-      const r = this.radiusOf(node) * p.scale;
-      const alpha = dim ? 0.18 : Math.max(0.35, Math.min(1, p.scale));
+      const fog = fogOf(p.depth);
+      const r = this.radiusOf(node) * p.scale * (0.7 + 0.3 * fog);
+      const alpha = (dim ? 0.18 : 1) * fog;
 
-      // 外发光：一圈柔光，让球"浮"起来
-      const halo = ctx.createRadialGradient(p.x, p.y, r * 0.6, p.x, p.y, r * 2.1);
-      halo.addColorStop(0, `rgba(${color.glow},${alpha * 0.22})`);
+      // 光晕：柔和的星体辉光，而不是实心糖球
+      const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3.6);
+      halo.addColorStop(0, `rgba(${color.glow},${alpha * 0.38})`);
+      halo.addColorStop(0.4, `rgba(${color.glow},${alpha * 0.1})`);
       halo.addColorStop(1, `rgba(${color.glow},0)`);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r * 2.1, 0, TAU);
+      ctx.arc(p.x, p.y, r * 3.6, 0, TAU);
       ctx.fillStyle = halo;
       ctx.fill();
 
-      // 球体：左上高光 → 本色 → 边缘压暗，做出立体感
-      const grad = ctx.createRadialGradient(p.x - r * 0.38, p.y - r * 0.42, r * 0.06, p.x, p.y, r * 1.02);
-      grad.addColorStop(0, `rgba(255,255,255,${alpha * 0.92})`);
-      grad.addColorStop(0.22, `rgba(${color.glow},${alpha})`);
-      grad.addColorStop(0.72, `rgba(${color.base === undefined ? color.glow : color.glow},${alpha * 0.75})`);
-      grad.addColorStop(1, `rgba(${color.glow},${alpha * 0.28})`);
+      // 核心
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, TAU);
-      ctx.fillStyle = grad;
+      ctx.fillStyle = `rgba(${color.glow},${Math.min(1, alpha + 0.15)})`;
       ctx.fill();
 
-      // 边缘高光，模拟球面反光
+      // 偏左上的高光点，够立体就行
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r - 0.5, 0, TAU);
-      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.16})`;
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      ctx.arc(p.x - r * 0.28, p.y - r * 0.3, r * 0.42, 0, TAU);
+      ctx.fillStyle = `rgba(255,255,255,${alpha * 0.5})`;
+      ctx.fill();
 
       if (node.id === focus) {
         ctx.beginPath();
@@ -495,21 +521,22 @@ export class TasteGraph {
         ctx.stroke();
       }
 
-      const showLabel = node.id === focus || neighbors.has(node.id) || r > 8;
-      if (showLabel) {
-        const size = Math.max(11, Math.min(16, r * 0.82));
-        ctx.font = `600 ${size}px "Segoe UI", "PingFang SC", system-ui, sans-serif`;
+      // 标签只给"重要的"：焦点、邻居、以及权重靠前的大节点，其余留白
+      const important = node.id === focus || neighbors.has(node.id);
+      const big = r > 7 && node.weight >= this.maxWeight * 0.45;
+      if (important || (big && placed.length < 18)) {
+        const size = Math.max(10, Math.min(13, r * 1.15));
+        ctx.font = `500 ${size}px "Segoe UI", "PingFang SC", system-ui, sans-serif`;
         const width = ctx.measureText(node.label).width;
-        const ly = p.y + r + size * 0.9;
+        const ly = p.y + r + size * 1.15;
         const rect = { x: p.x - width / 2, y: ly - size, w: width, h: size * 1.4 };
-        const important = node.id === focus || neighbors.has(node.id);
         if (important || !overlapsAny(rect, placed)) {
           placed.push(rect);
-          ctx.shadowColor = "rgba(6,8,12,0.9)";
-          ctx.shadowBlur = 6;
-          ctx.fillStyle = dim ? "rgba(233,237,246,0.28)" : "rgba(240,244,252,0.96)";
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "rgba(6,8,12,0.75)";
+          ctx.strokeText(node.label, p.x, ly);
+          ctx.fillStyle = dim ? "rgba(233,237,246,0.3)" : "rgba(240,244,252,0.95)";
           ctx.fillText(node.label, p.x, ly);
-          ctx.shadowBlur = 0;
         }
       }
     }

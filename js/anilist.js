@@ -4,24 +4,25 @@
  * （比如「亲吻姐姐」根本没有 sister 关键词）。
  * AniList 有带权重的正式标签，覆盖好得多，而且免费、无需 key。
  *
- * 这里的条目是「AniList 原生数据」，不依赖 TMDB：
- * 卡片直接用它们的封面和评分；点进详情时再按片名去 TMDB 找。
+ * 注意一个坑：AniList 同时传 sort 和 tag_in 时，标签过滤会失效，
+ * 所以这里不带 sort 请求，取多页后在本地排序。
  */
 
 const ENDPOINT = "https://graphql.anilist.co";
-const CACHE_KEY = "cinelog.anilist.v1";
+const CACHE_KEY = "cinelog.anilist.v2";
 const TTL = 12 * 60 * 60 * 1000;
+const PER_PAGE = 20;
 
-/** 我们的标签 → AniList 标签名（AniList 更细，一个中文标签可能对应多个） */
+/** 我们的标签 → AniList 标签名 */
 export const ANILIST_TAGS = {
   romcom: ["Romantic Comedy", "Love Triangle"],
   youth: ["Coming of Age", "School"],
   harem: ["Female Harem", "Male Harem"],
   imouto: ["Incest", "Twins"],
-  isekai: ["Isekai"],
-  mecha: ["Mecha", "Real Robot"],
+  isekai: ["Isekai", "Reverse Isekai"],
+  mecha: ["Real Robot"],
   sports: ["Sports"],
-  healing: ["Iyashikei", "Slice of Life"],
+  healing: ["Iyashikei"],
   yuri: ["Yuri"],
   idol: ["Idol"],
   mystery: ["Mystery", "Detective"],
@@ -54,7 +55,6 @@ query ($tag: String, $page: Int, $perPage: Int) {
 }`;
 
 const memory = new Map();
-const inflight = new Map();
 
 function readDisk() {
   try {
@@ -81,73 +81,89 @@ function flush() {
 
 export class AniListError extends Error {}
 
-/** 标签 → 原始 AniList 结果（带缓存） */
-export async function queryTag(tagId, page = 1) {
-  const tags = ANILIST_TAGS[tagId];
-  if (!tags?.length) throw new AniListError(`标签 ${tagId} 还没配置 AniList 映射`);
-
-  const key = `${tagId}:${page}`;
-  const now = Date.now();
-
-  const mem = memory.get(key);
-  if (mem && now - mem.t < TTL) return mem.v;
-  const cached = disk[key];
-  if (cached && now - cached.t < TTL) {
-    memory.set(key, cached);
-    return cached.v;
-  }
-  if (inflight.has(key)) return inflight.get(key);
-
-  const task = (async () => {
-    let res;
-    try {
-      res = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ query: QUERY, variables: { tag: tags[0], page, perPage: 20 } }),
-        signal: AbortSignal.timeout(15000),
-      });
-    } catch (err) {
-      throw new AniListError(`连不上 AniList：${err.message}`);
-    }
-
-    const json = await res.json().catch(() => null);
-    if (!res.ok || json?.errors) {
-      throw new AniListError(json?.errors?.[0]?.message || `AniList 返回 HTTP ${res.status}`);
-    }
-
-    const data = json?.data?.Page;
-    if (!data) throw new AniListError("AniList 返回了空数据");
-
-    const items = (data.media || [])
-      .map(normalize)
-      .filter(Boolean)
-      .sort((a, b) => (b.votes || 0) - (a.votes || 0));
-    const value = {
-      items,
-      page: data.pageInfo?.currentPage || page,
-      totalPages: Math.min(100, data.pageInfo?.lastPage || 1),
-      total: data.pageInfo?.total || items.length,
-    };
-
-    const entry = { t: Date.now(), v: value };
-    memory.set(key, entry);
-    disk[key] = entry;
-    const keys = Object.keys(disk);
-    if (keys.length > 120) for (const k of keys.slice(0, keys.length - 120)) delete disk[k];
-    flush();
-    return value;
-  })();
-
-  inflight.set(key, task);
-  try {
-    return await task;
-  } finally {
-    inflight.delete(key);
-  }
+/** 排序：popularity 热度 / score 评分 / year 最新 */
+export function sortPool(items, sort = "popularity") {
+  const arr = items.slice();
+  if (sort === "year") arr.sort((a, b) => (b.year || 0) - (a.year || 0));
+  else if (sort === "score") arr.sort((a, b) => (b.vote || 0) - (a.vote || 0));
+  else arr.sort((a, b) => (b.votes || 0) - (a.votes || 0));
+  return arr;
 }
 
-/** AniList media → 我们的卡片形状 */
+/** 单页请求 */
+async function fetchPage(tag, page) {
+  let res;
+  try {
+    res = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ query: QUERY, variables: { tag, page, perPage: PER_PAGE } }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (err) {
+    throw new AniListError(`连不上 AniList：${err.message}`);
+  }
+  const json = await res.json().catch(() => null);
+  if (!res.ok || json?.errors) {
+    throw new AniListError(json?.errors?.[0]?.message || `AniList 返回 HTTP ${res.status}`);
+  }
+  const data = json?.data?.Page;
+  if (!data) throw new AniListError("AniList 返回了空数据");
+  return data;
+}
+
+/** 标签 → 一页卡片（内部先取 3 页汇总，排序后再分页） */
+export async function queryTag(tagId, page = 1, { sort = "popularity", poolPages = 3 } = {}) {
+  const tag = (ANILIST_TAGS[tagId] || [])[0];
+  if (!tag) throw new AniListError(`标签 ${tagId} 还没配置 AniList 映射`);
+
+  const poolKey = `${tagId}:pool`;
+  const now = Date.now();
+  let pool = memory.get(poolKey);
+  if (!pool || now - pool.t > TTL) {
+    const cached = disk[poolKey];
+    pool = cached && now - cached.t < TTL ? cached : null;
+  }
+
+  if (!pool) {
+    const collected = [];
+    let total = 0;
+    for (let p = 1; p <= poolPages; p += 1) {
+      const data = await fetchPage(tag, p);
+      for (const m of data.media || []) {
+        const item = normalize(m);
+        if (item) collected.push(item);
+      }
+      total = Math.max(total, data.pageInfo?.total || 0);
+      if (!data.pageInfo?.hasNextPage) break;
+    }
+    const seen = new Set();
+    const items = [];
+    for (const item of collected) {
+      if (seen.has(item.key)) continue;
+      seen.add(item.key);
+      items.push(item);
+    }
+    pool = { t: now, v: { items, total } };
+    memory.set(poolKey, pool);
+    disk[poolKey] = pool;
+    const keys = Object.keys(disk);
+    if (keys.length > 80) for (const k of keys.slice(0, keys.length - 80)) delete disk[k];
+    flush();
+  }
+
+  const sorted = sortPool(pool.v.items, sort);
+  const pages = Math.max(1, Math.ceil(sorted.length / PER_PAGE));
+  const cur = Math.min(Math.max(1, page), pages);
+  return {
+    items: sorted.slice((cur - 1) * PER_PAGE, cur * PER_PAGE),
+    page: cur,
+    totalPages: pages,
+    total: pool.v.total,
+  };
+}
+
+/** AniList media → 卡片形状 */
 function normalize(m) {
   if (!m?.id) return null;
   const title = m.title?.romaji || m.title?.native || m.title?.english || "未命名";
@@ -155,7 +171,7 @@ function normalize(m) {
   return {
     key: `anilist:${m.id}`,
     source: "anilist",
-    type: "tv", // 统一按剧集展示，避免卡片标签混乱
+    type: "tv",
     id: m.id,
     anilistId: m.id,
     title,
@@ -183,18 +199,54 @@ function stripHtml(html) {
     .trim();
 }
 
-/** 按片名去 TMDB 找对应条目（详情页用） */
+/** 用 TMDB 补中文标题和海报（按片名搜，命中且年份接近才替换） */
+export async function enrichWithTmdb(items, batch) {
+  if (!items?.length) return items;
+  const requests = items.map((item) => ({
+    path: "/3/search/multi",
+    query: { query: item.title, page: 1, language: "zh-CN" },
+  }));
+
+  let results = [];
+  try {
+    results = await batch(requests);
+  } catch {
+    return items;
+  }
+
+  return items.map((item, i) => {
+    const list = results[i]?.data?.results || [];
+    const hit = list.find((r) => r.media_type === "tv" || r.media_type === "movie");
+    if (!hit) return item;
+
+    const zhTitle = hit.title || hit.name || "";
+    const hitYear = Number(String(hit.release_date || hit.first_air_date || "").slice(0, 4)) || 0;
+    const sameYear = !item.year || !hitYear || Math.abs(hitYear - item.year) <= 1;
+
+    return {
+      ...item,
+      title: zhTitle && sameYear ? zhTitle : item.title,
+      zhTitle: zhTitle || "",
+      tmdbKey: `${hit.media_type === "tv" ? "tv" : "movie"}:${hit.id}`,
+      tmdbId: hit.id,
+      poster: hit.poster_path || item.poster,
+      vote: Number(hit.vote_average) || item.vote,
+      votes: Number(hit.vote_count) || item.votes,
+    };
+  });
+}
+
+/** 按片名去 TMDB 找对应条目（点卡片看详情时用） */
 export async function resolveToTmdb(item, search) {
   if (!item?.title) return null;
-  const tries = [item.title, item.original].filter(Boolean);
-  for (const term of tries) {
+  const terms = [item.zhTitle, item.title, item.original].filter(Boolean);
+  for (const term of terms) {
     try {
       const res = await search(term);
       const list = (res?.items || []).filter((x) => x.type === "tv" || x.type === "movie");
       if (!list.length) continue;
-      // 优先年份接近的
       const ranked = list
-        .map((x) => ({ x, score: (item.year && Math.abs((x.year || 0) - item.year) <= 1 ? 1 : 0) }))
+        .map((x) => ({ x, score: item.year && Math.abs((x.year || 0) - item.year) <= 1 ? 1 : 0 }))
         .sort((a, b) => b.score - a.score);
       return ranked[0].x;
     } catch {

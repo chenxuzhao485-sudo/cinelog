@@ -422,7 +422,7 @@ export class TasteGraph {
   }
 
   radiusOf(node) {
-    return 7 + Math.sqrt(node.weight / this.maxWeight) * 16;
+    return 9 + Math.sqrt(node.weight / this.maxWeight) * 22;
   }
 
   /** 星尘：固定种子生成一次，之后每帧只做视差位移 */
@@ -507,7 +507,7 @@ export class TasteGraph {
       const dim = focus && node.id !== focus && !neighbors.has(node.id);
       const color = KIND_COLOR[node.kind] || KIND_COLOR.genre;
       const fog = fogOf(p.depth);
-      const r = this.radiusOf(node) * p.scale * (0.8 + 0.2 * fog);
+      const r = this.radiusOf(node) * p.scale * (0.85 + 0.15 * fog);
       const alpha = (dim ? 0.2 : 1) * fog;
       const tone = tonesOf(node.kind, color);
 

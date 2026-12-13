@@ -188,9 +188,11 @@ export class Store {
 
   clearSkipped() {
     let n = 0;
+    const now = Date.now();
     for (const [key, entry] of Object.entries(this.state.items)) {
       if (entry.status === STATUS.skipped) {
         delete this.state.items[key];
+        this.state.removed[key] = now; // 墓碑：否则下次 pull 会把它们合并回来
         n += 1;
       }
     }

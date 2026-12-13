@@ -150,7 +150,6 @@ const GH_API = "https://api.github.com";
 const GIST_FILE = "cinelog-state.json";
 
 let cachedGistId = process.env.GIST_ID || "";
-let cachedData = null; // 同一实例内的短命缓存，减少 Gist 请求
 
 function ghHeaders() {
   return {
@@ -217,7 +216,6 @@ function normalizeSlice(raw) {
 
 async function readDb() {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
-  if (cachedData) return cachedData;
   if (!cachedGistId) return emptyDb();
 
   try {
@@ -230,8 +228,7 @@ async function readDb() {
       content = await raw.text();
     }
     if (!content.trim()) return emptyDb();
-    cachedData = normalizeDb(JSON.parse(content));
-    return cachedData;
+    return normalizeDb(JSON.parse(content));
   } catch (err) {
     if (err.status === 404) return emptyDb();
     throw err;
@@ -255,7 +252,6 @@ async function writeDb(db) {
   } else {
     await ghFetch(`/gists/${cachedGistId}`, { method: "PATCH", body: JSON.stringify({ files: payload }) });
   }
-  cachedData = db;
   return cachedGistId;
 }
 

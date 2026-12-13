@@ -150,13 +150,6 @@
 <main id="main">
   <!-- ================= 刷片 ================= -->
   <section class="view view--feed" id="view-feed" role="tabpanel" aria-label="刷片">
-    <div class="feed-topbar">
-      <span class="feed-hint" id="feedHint">正在准备…</span>
-      <div class="feed-topbar__actions">
-        <button class="btn btn--ghost btn--small" id="btnFeedRefresh" type="button">换一批</button>
-      </div>
-    </div>
-
     <div class="feed" id="feedScroller">
       <div id="feedTrack"></div>
       <div class="feed-sentinel" id="feedSentinel">
@@ -173,6 +166,13 @@
         <button class="btn" id="btnFeedRetry" type="button">重试</button>
       </div>
     </div>
+
+    <button class="feed-fab" id="btnFeedRefresh" type="button" aria-label="换一批" title="换一批">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 11a8 8 0 1 0-2.6 6" />
+        <path d="M20 5v6h-6" />
+      </svg>
+    </button>
   </section>
 
   <!-- ================= 片库 ================= -->

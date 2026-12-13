@@ -1637,7 +1637,12 @@ function bindEvents() {
   });
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
-  qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
+  const fab = qs("#btnFeedRefresh");
+  fab?.addEventListener("click", () => {
+    if (app.feed.loading) return;
+    fab.classList.add("is-loading");
+    refreshFeed(true).finally(() => fab.classList.remove("is-loading"));
+  });
 
   for (const seg of qsa("#feedKind .kind-opt")) {
     seg.addEventListener("click", () => {

@@ -17,16 +17,47 @@
 </script>
 <link rel="stylesheet" href="./styles.css" />
 <style>
-  /* 口味星系：整屏 + 海报磨砂背景（只作用于这个视图，不影响其它页面） */
-  #view-taste { padding-bottom: 10px; }
-  #tasteStage {
+  /* 口味星系：整屏铺满、锁死不滚动，标题浮在画面上（只作用于这个视图） */
+  main:has(#view-taste:not([hidden])) { padding: 0; max-width: none; }
+  body:has(#view-taste:not([hidden])) { overflow: hidden; }
+  #view-taste {
     position: relative;
-    width: 100vw;
-    margin-left: calc(50% - 50vw);
-    height: calc(100vh - 150px);
-    min-height: 420px;
+    height: calc(100dvh - var(--topbar-h));
+    padding: 0;
+    overflow: hidden;
+  }
+  #tasteStage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
     overflow: hidden;
     background: #0b0d12;
+  }
+  /* 标题 / 提示浮在画布之上，不占布局高度 */
+  #view-taste > .view-title,
+  #view-taste > #tasteHint,
+  #view-taste > #tasteDetail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    padding: 0 24px;
+    pointer-events: none;
+    margin: 0;
+  }
+  #view-taste > .view-title {
+    top: 16px;
+    font-size: 26px;
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
+  }
+  #view-taste > #tasteHint { top: 52px; }
+  #view-taste > #tasteDetail { bottom: 18px; text-align: center; }
+  @media (max-width: 640px) {
+    #view-taste { height: calc(100dvh - 104px); }
+    #view-taste > .view-title { top: 10px; font-size: 22px; }
+    #view-taste > #tasteHint { top: 42px; font-size: 12px; }
   }
   #tasteBg {
     position: absolute;

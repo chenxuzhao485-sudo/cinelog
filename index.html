@@ -24,8 +24,12 @@
   /* 沉浸页不显示页脚声明，归属信息在右上角的隐私说明里 */
   body:has(#view-taste:not([hidden])) .footer { display: none; }
   #view-taste {
-    position: relative;
-    height: calc(100dvh - var(--topbar-h));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: var(--topbar-h);
+    height: auto;
     padding: 0;
     overflow: hidden;
   }
@@ -58,7 +62,7 @@
   #view-taste > #tasteHint { top: 52px; }
   #view-taste > #tasteDetail { bottom: 18px; text-align: center; }
   @media (max-width: 640px) {
-    #view-taste { height: calc(100dvh - 104px); }
+    #view-taste { top: 104px; height: auto; }
     #view-taste > .view-title { top: 10px; font-size: 22px; }
     #view-taste > #tasteHint { top: 42px; font-size: 12px; }
   }

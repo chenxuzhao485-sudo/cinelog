@@ -73,6 +73,14 @@ export function privacyHtml() {
     · <b>删除</b>：找站长删除；删除后云端不保留内容（只留一个不含影片信息的时间戳）
   </div>
 
+  <div class="divider"></div>
+
+  <h3>数据来源与声明</h3>
+  <p class="hint" style="margin:0">
+    本产品使用 TMDB API，但未获得 TMDB 的认可或认证。<br />
+    This product uses the TMDB API but is not endorsed or certified by TMDB.
+  </p>
+
   <div class="row" style="margin-top:16px">
     <button class="btn btn--primary" id="btnPrivacyClose" type="button">知道了</button>
   </div>

@@ -324,6 +324,9 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       </div>`;
     }
     sentinel.innerHTML = "";
+    // 回到顶部：否则内容替换后滚动位置会被 clamp 到最底部
+    const scrollerEl = qs("#feedScroller");
+    if (scrollerEl) scrollerEl.scrollTop = 0;
   }
 
   try {
@@ -340,7 +343,8 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       if (!app.feed.cards.length) {
         showFeedEmpty(engine.lastError || "");
       } else {
-        sentinel.innerHTML = "<span>暂时没有更多了，点「换一批」再试</span>";
+        sentinel.hidden = false;
+        sentinel.innerHTML = `<button class="feed-more" data-feed-retry type="button">没有更多了 · 换一批</button>`;
       }
       updateFeedHint();
       return;
@@ -364,16 +368,23 @@ async function refreshFeed(initial = false, { force = false } = {}) {
     app.feed.exhausted = false;
     qs("#feedEmpty").hidden = true;
     sentinel.innerHTML = ""; // 空闲时不写"正在找下一批"，滑到底靠 observer 触发
+    if (initial) {
+      const scrollerEl = qs("#feedScroller");
+      if (scrollerEl) scrollerEl.scrollTop = 0;
+    }
     updateFeedHint();
   } catch (err) {
     track.querySelector(".feed-loading")?.remove();
     if (initial) track.innerHTML = "";
     app.feed.exhausted = true;
     if (!app.feed.cards.length) showFeedEmpty(err.message || "找片失败");
+    else {
+      sentinel.hidden = false;
+      sentinel.innerHTML = `<button class="feed-more" data-feed-retry type="button">加载失败 · 重试</button>`;
+    }
     toast(err.message || "找片失败", "err");
   } finally {
     app.feed.loading = false;
-    sentinel.hidden = app.feed.exhausted;
     if (!app.feed.exhausted) observeSentinel();
   }
 }
@@ -1930,6 +1941,10 @@ function bindEvents() {
     if (!btn || btn.disabled || btn.classList.contains("is-active")) return;
     const page = Number(btn.dataset.page);
     if (page) runSearch({ page });
+  });
+
+  qs("#feedSentinel")?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-feed-retry]")) refreshFeed(true);
   });
 
   qs("#libPager")?.addEventListener("click", (event) => {

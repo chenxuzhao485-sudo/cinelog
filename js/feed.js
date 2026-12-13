@@ -435,15 +435,16 @@ export class FeedEngine {
       const allGenres = topGenres(taste, 6);
       this.genreRotate = ((this.genreRotate || 0) + 3) % Math.max(1, allGenres.length);
       const rotated = [...allGenres.slice(this.genreRotate), ...allGenres.slice(0, this.genreRotate)];
-      const top = rotated.slice(0, 3);
+      const top = rotated.slice(0, 2);
       this.pageCursor = this.pageCursor || {};
 
-      // 每种类型取连续 3 页，游标每批前进 3 页，绕回 1 页时说明这一圈翻完了
+      // 每种类型取连续 2 页（每页 20 条），游标每批前进 2 页。
+      // 取 3 页 × 3 个类型时一次要打 18 个 discover，光下行就 200KB+，没必要
       const discoverList = top.flatMap((g) => {
         const k = String(g.id);
         let p1 = this.pageCursor[k] || 1 + Math.floor(Math.random() * 6);
-        const pages = [p1, p1 + 1, p1 + 2];
-        p1 += 3;
+        const pages = [p1, p1 + 1];
+        p1 += 2;
         this.pageCursor[k] = p1 > 40 ? 1 : p1;
         return pages.flatMap((page) => [
           { type: "movie", genreIds: [g.id], sort: "popularity.desc", page },

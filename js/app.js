@@ -532,12 +532,26 @@ function consumeFeed() {
   refreshFeed(false);
 }
 
-/** 后台预取：始终让待用队列里有 2 批，实现"看一批、缓存两批" */
+/** 后台预取：让待用队列里有 1–2 批，看情况省流量 */
 let prefetching = false;
+
+function prefetchTarget() {
+  try {
+    const conn = navigator.connection || {};
+    if (conn.saveData) return 0; // 用户开了省流量
+    const slow = /(^|-)2g$|slow-2g|3g/.test(String(conn.effectiveType || ""));
+    return slow ? 1 : 2;
+  } catch {
+    return 2;
+  }
+}
+
 function prefetchFeed() {
   if (prefetching) return;
   if (app.feed.loading || app.feed.exhausted) return;
-  if ((app.feed.pending?.length || 0) >= 2) return;
+  const target = prefetchTarget();
+  if (target === 0) return;
+  if ((app.feed.pending?.length || 0) >= target) return;
   prefetching = true;
   engine
     .fill(8, { quick: true })

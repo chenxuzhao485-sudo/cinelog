@@ -835,29 +835,33 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* 双击海报：海报落到左边，右侧展开登录 */
+/* 双击海报：只剩选中的那张，飞到左边，右侧展开登录 */
 .gate__feature {
   position: absolute; z-index: 6;
-  left: clamp(24px, 7vw, 120px); top: 50%;
-  width: min(250px, 23vw);
-  transform: translateY(-50%);
-  display: none; flex-direction: column; gap: 14px; align-items: stretch; text-align: center;
+  left: 50%; top: 50%;
+  width: min(300px, 24vw);
+  transform: translate(calc(-50% - 200px), -50%);
+  display: none; flex-direction: column; gap: 12px; align-items: stretch; text-align: center;
 }
-.gate.is-explore .gate__feature { display: flex; animation: featureIn 0.5s 0.12s var(--ease) both; }
+.gate.is-explore .gate__feature { display: flex; animation: featureIn 0.5s 0.1s var(--ease) both; }
 .gate__feature-img {
   width: 100%; aspect-ratio: 2 / 3; object-fit: cover;
   border-radius: 16px; box-shadow: 0 34px 70px rgba(0, 0, 0, 0.65);
   outline: 1px solid rgba(255, 255, 255, 0.14); outline-offset: -1px;
 }
 .gate__feature-title { margin: 0; font-size: 15px; font-weight: 600; color: #f2f5fb; letter-spacing: 0.02em; }
-.gate__feature-btn { align-self: center; padding: 10px 26px; border-radius: 999px; }
 @keyframes featureIn {
-  from { opacity: 0; transform: translateY(calc(-50% + 12px)); }
-  to { opacity: 1; transform: translateY(-50%); }
+  from { opacity: 0; transform: translate(calc(-50% - 200px), calc(-50% + 10px)); }
+  to { opacity: 1; transform: translate(calc(-50% - 200px), -50%); }
 }
-.gate.is-explore .gate__ring { opacity: 0; pointer-events: none; transition: opacity 0.4s var(--ease); }
+
+/* 选中后其它海报瞬间消失，只留被点的那张 */
+.gate__ring.is-picking .ring__card { opacity: 0; transition: opacity 0.16s var(--ease); }
+.gate__ring.is-picking .ring__card.is-picked { opacity: 1; }
+
+.gate.is-explore .gate__ring { opacity: 0; pointer-events: none; transition: opacity 0.5s 0.15s var(--ease); }
 .gate.is-explore .gate__hero { display: none; }
-.gate.is-explore .gate__card { transform: translate(calc(-50% + clamp(200px, 21vw, 330px)), -50%); }
+.gate.is-explore .gate__card { transform: translate(calc(-50% + 200px), -50%); }
 .gate__card { transition: transform 0.5s var(--ease); }
 
 /* 双击时从卡片位置飞过去的那张图 */

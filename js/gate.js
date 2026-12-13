@@ -8,7 +8,7 @@
 import { spotlight } from "./api.js";
 import { img } from "./tmdb.js";
 
-const RING_SIZE = 16; // 每圈海报数
+const RING_SIZE = 10; // 每圈海报数（32 张太吃性能）
 const RADIUS = 620; // 圆环半径（px）
 
 function buildRing(list, { count, radius }) {
@@ -18,7 +18,7 @@ function buildRing(list, { count, radius }) {
   const cards = posters
     .map((item, i) => {
       const angle = (360 / posters.length) * i;
-      const src = img.poster(item.poster, "w342");
+      const src = img.poster(item.poster, "w185");
       return `<figure class="ring__card" data-title="${String(item.title || "").replace(/"/g, "&quot;")}" style="transform: rotateY(${angle}deg) translateZ(${radius}px)">
         <img src="${src}" alt="" loading="eager" decoding="async" draggable="false" />
       </figure>`;
@@ -110,7 +110,7 @@ export async function mountPosterRing(host) {
 
   host.innerHTML =
     buildRing(ringA, { count: RING_SIZE, radius: RADIUS }) +
-    buildRing(ringB, { count: RING_SIZE, radius: RADIUS * 0.72 });
+    buildRing(ringB, { count: RING_SIZE, radius: RADIUS * 0.86 });
 
   enableDrag(host, Array.from(host.querySelectorAll(".ring")));
   wireExplore(host);
@@ -126,6 +126,9 @@ function exitExplore() {
   const hero = document.getElementById("gateHero");
   if (form) form.hidden = true;
   if (hero) hero.hidden = false;
+  const ring = document.getElementById("gateRing");
+  if (ring) ring.classList.remove("is-picking");
+  ring?.querySelectorAll(".is-picked").forEach((el) => el.classList.remove("is-picked"));
 }
 
 function wireExplore(host) {
@@ -143,10 +146,6 @@ function wireExplore(host) {
         .map((el) => el.closest?.(".ring__card"))
         .find(Boolean);
     if (hit) enterExplore(gate, hit);
-  });
-
-  document.getElementById("gateExploreBtn")?.addEventListener("click", () => {
-    document.getElementById("gateUser")?.focus();
   });
 
   // 点空白处或按 Esc 退出
@@ -168,6 +167,13 @@ function enterExplore(gate, card) {
 
   featureImg.src = img.src;
   if (featureTitle) featureTitle.textContent = card.dataset.title || "";
+
+  // 只留选中的这张：其它海报立刻消失
+  const host = card.closest(".gate__ring");
+  if (host) {
+    host.classList.add("is-picking");
+    card.classList.add("is-picked");
+  }
 
   // 先放一张飞行副本，再让左侧栏目出现
   const from = img.getBoundingClientRect();

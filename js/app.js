@@ -1386,7 +1386,7 @@ function wireGate() {
 
   const applyMode = () => {
     const submit = qs("#gateSubmit");
-    if (submit) submit.textContent = mode === "register" ? "创建并进入" : "进入";
+    if (submit) submit.textContent = mode === "register" ? "创建并开始探索" : "开始探索";
     if (switchBtn) switchBtn.textContent = mode === "register" ? "已有账号？去登录" : "没有账号？创建一个";
     if (inviteInput) inviteInput.hidden = mode !== "register";
     const tip = qs(".gate__tip");

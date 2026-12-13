@@ -206,7 +206,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   position: relative; height: 100%; min-height: 440px;
   scroll-snap-align: start; scroll-snap-stop: always;
   display: flex; flex-direction: column; justify-content: flex-end;
-  padding-bottom: 9vh;
+  padding-bottom: 6vh;
   overflow: hidden; isolation: isolate;
 }
 .feed-card + .feed-card { border-top: 1px solid rgba(255, 255, 255, 0.06); }
@@ -217,11 +217,12 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(0, 0, 0, 0.35) 0%,
-    rgba(0, 0, 0, 0.12) 30%,
-    rgba(0, 0, 0, 0.55) 62%,
-    rgba(0, 0, 0, 0.9) 86%,
-    #0a0a0b 100%
+    rgba(0, 0, 0, 0.4) 0%,
+    rgba(0, 0, 0, 0.08) 32%,
+    rgba(0, 0, 0, 0.42) 60%,
+    rgba(0, 0, 0, 0.7) 78%,
+    rgba(10, 10, 11, 0.86) 92%,
+    rgba(10, 10, 11, 0.9) 100%
   );
 }
 

@@ -5,6 +5,8 @@
 
 /** 动画分类 id（TMDB genre 16） */
 export const ANIME_GENRE = 16;
+/** TMDB 的「anime」关键词，用来兜底判定 */
+export const ANIME_KEYWORD = 210024;
 
 export function isAnimeEntry(entry) {
   if (!entry) return false;
@@ -17,8 +19,13 @@ export function isAnimeEntry(entry) {
 
   // 动画剧集里，日语原声或日本出品才算番剧
   if ((entry.lang || f.originalLanguage || "") === "ja") return true;
+
+  // 片库里的国家是中文（"日本"），接口返回的是 "JP" —— 两种都要认
   const countries = f.countries || entry.countries || [];
-  return countries.includes("JP");
+  if (countries.includes("JP") || countries.includes("日本")) return true;
+
+  // 兜底：打了 TMDB 的 anime 关键词 210024
+  return (f.keywords || []).map(Number).includes(ANIME_KEYWORD);
 }
 
 export function galaxyOf(entry) {

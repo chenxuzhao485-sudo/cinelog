@@ -18,6 +18,7 @@ import {
 } from "./ui.js";
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
+import { TasteGraph } from "./taste-graph.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { initSwipe } from "./swipe.js";
 
@@ -54,6 +55,7 @@ const app = {
   library: { tab: "watched", type: "", genre: "", sort: "recent", q: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
+  taste: { graph: null, genreName: {}, backfilling: false },
 };
 
 /* ============================ 启动 ============================ */
@@ -134,13 +136,14 @@ async function bootData() {
 /* ============================ 视图路由 ============================ */
 
 function setView(name) {
-  if (!["feed", "library", "search", "person"].includes(name)) name = "feed";
+  if (!["feed", "library", "search", "person", "taste"].includes(name)) name = "feed";
   if (name === "person" && app.view !== "person") app.person.from = app.view;
   app.view = name;
   for (const el of qsa(".view")) el.hidden = el.id !== `view-${name}`;
   for (const tab of qsa(".tab")) tab.setAttribute("aria-selected", String(tab.dataset.view === name));
 
   if (name === "library") renderLibrary();
+  if (name === "taste") ensureTaste();
   if (name === "search" && !app.search.items.length) runSearch({ reset: true });
   if (name === "feed" && !app.feed.cards.length) refreshFeed(true);
   location.hash = `#/${name}`;
@@ -563,6 +566,79 @@ function wireDetail(details) {
   if (episode) episode.addEventListener("change", saveProgress);
 }
 
+/* ============================ 口味星系 ============================ */
+
+/** 首次进入才创建画布；之后只更新数据 */
+function ensureTaste() {
+  const canvas = qs("#tasteCanvas");
+  if (!canvas) return;
+
+  if (!app.taste.graph) {
+    app.taste.genreName = { ...app.genreName };
+    app.taste.graph = new TasteGraph(canvas, {
+      store,
+      genreName: app.taste.genreName,
+    });
+    app.taste.graph.onSelect = (id) => {
+      const detail = qs("#tasteDetail");
+      if (detail) detail.textContent = id ? app.taste.graph.describe(id) : "";
+    };
+    app.taste.graph.rebuild();
+    app.taste.graph.start();
+  } else {
+    app.taste.genreName = { ...app.genreName };
+    app.taste.graph.genreName = app.taste.genreName;
+    app.taste.graph.rebuild();
+    app.taste.graph.draw();
+  }
+
+  backfillCountries();
+}
+
+/** 老数据没有国家字段：进这个页面时补一次，最多 40 部 */
+async function backfillCountries() {
+  if (app.taste.backfilling) return;
+  const missing = store
+    .all()
+    .filter((e) => e.features && e.features.countries === undefined)
+    .slice(0, 40);
+  if (!missing.length) {
+    paintTasteHint();
+    return;
+  }
+
+  app.taste.backfilling = true;
+  try {
+    const details = await tmdb.detailsBatch(missing.map((e) => ({ type: e.type, id: e.id })));
+    details.forEach((d, i) => {
+      const entry = missing[i];
+      if (!d) return;
+      const countries = (d.countries || []).slice(0, 4);
+      store.update(entry.key, { features: { ...entry.features, countries } });
+    });
+    if (app.taste.graph) {
+      app.taste.graph.genreName = { ...app.genreName };
+      app.taste.graph.rebuild();
+      app.taste.graph.draw();
+    }
+  } catch {
+    /* 补数据失败不影响主流程，下次进来再试 */
+  } finally {
+    app.taste.backfilling = false;
+    paintTasteHint();
+  }
+}
+
+function paintTasteHint() {
+  const hint = qs("#tasteHint");
+  if (!hint) return;
+  const graph = app.taste.graph;
+  const n = graph?.nodes?.length || 0;
+  const e = graph?.edges?.length || 0;
+  hint.textContent = n
+    ? `${n} 个标签 · ${e} 条关联 · 拖动旋转 · 滚轮缩放 · 点击节点查看`
+    : "拖动旋转 · 滚轮缩放 · 点击节点查看";
+}
 /* ============================ 演员页 ============================ */
 
 async function openPerson(personId) {
@@ -837,6 +913,12 @@ async function importJson(file) {
 function bindStore() {
   store.on(() => {
     if (app.view === "library") renderLibrary();
+    if (app.view === "taste" && app.taste.graph) {
+      app.taste.graph.genreName = { ...app.genreName };
+      app.taste.graph.rebuild();
+      app.taste.graph.draw();
+      paintTasteHint();
+    }
     updateFeedHint();
     schedulePush();
   });

@@ -63,6 +63,7 @@
       <button class="tab" role="tab" data-view="feed" aria-selected="true">刷片</button>
       <button class="tab" role="tab" data-view="library" aria-selected="false">片库</button>
       <button class="tab" role="tab" data-view="search" aria-selected="false">搜索</button>
+      <button class="tab" role="tab" data-view="taste" aria-selected="false">口味</button>
     </nav>
 
     <div class="topbar__actions">
@@ -175,6 +176,15 @@
     <div class="center"><button class="btn btn--ghost" id="moreBtn" type="button" hidden>加载更多</button></div>
   </section>
 
+  <!-- ================= 口味星系 ================= -->
+  <section class="view" id="view-taste" role="tabpanel" aria-label="口味星系" hidden>
+    <h1 class="view-title">口味星系</h1>
+    <p class="status" id="tasteHint">拖动旋转 · 滚轮缩放 · 点击节点查看</p>
+    <div id="tasteStage" style="position:relative;width:100%;height:min(68vh,560px);border-radius:16px;overflow:hidden;background:radial-gradient(60% 80% at 50% 0%,rgba(91,157,255,0.08),transparent 70%)">
+      <canvas id="tasteCanvas" style="display:block;width:100%;height:100%;touch-action:none"></canvas>
+    </div>
+    <p class="hint" id="tasteDetail" style="min-height:22px;margin-top:10px"></p>
+  </section>
   <!-- ================= 演员 / 导演 ================= -->
   <section class="view" id="view-person" role="tabpanel" aria-label="演员作品" hidden>
     <button class="btn btn--ghost btn--small" id="btnPersonBack" type="button">← 返回</button>

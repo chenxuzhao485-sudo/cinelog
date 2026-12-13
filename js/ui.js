@@ -379,21 +379,38 @@ export function statsHtml(counts, genreName = {}) {
 
 /* ---------------- 通用 ---------------- */
 
-let toastTimer = 0;
+const TOAST_TTL = 1600;
+
+function scheduleToast(node) {
+  clearTimeout(node._hide);
+  node.style.opacity = "1";
+  node._hide = window.setTimeout(() => {
+    node.style.transition = "opacity .2s";
+    node.style.opacity = "0";
+    window.setTimeout(() => node.remove(), 220);
+  }, TOAST_TTL);
+}
+
 export function toast(message, tone = "info") {
   const box = document.getElementById("toasts");
   if (!box) return;
-  const node = document.createElement("div");
-  node.className = "toast";
-  node.dataset.tone = tone;
-  node.textContent = message;
-  box.appendChild(node);
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    node.style.transition = "opacity .25s";
-    node.style.opacity = "0";
-    window.setTimeout(() => node.remove(), 260);
-  }, 3000);
+
+  // 同一句话重复触发时不叠加，只刷新它自己的倒计时
+  for (const node of box.children) {
+    if (node.dataset.msg === message && node.dataset.tone === tone) {
+      scheduleToast(node);
+      return;
+    }
+  }
+
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.dataset.tone = tone;
+  el.dataset.msg = message;
+  el.textContent = message;
+  box.appendChild(el);
+  while (box.children.length > 2) box.firstElementChild.remove();
+  scheduleToast(el);
 }
 
 export function openModal(html) {

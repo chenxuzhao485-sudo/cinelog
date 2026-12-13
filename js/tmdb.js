@@ -10,6 +10,18 @@
 import { looksLikeBearer } from "./util.js";
 
 export const DEFAULT_BASE = "https://api.themoviedb.org/3";
+
+/* 国家/地区代码 → 中文名（用于口味星系的节点标签） */
+export const COUNTRY_NAMES = {
+  US: "美国", KR: "韩国", JP: "日本", CN: "中国", HK: "中国香港", TW: "中国台湾",
+  GB: "英国", FR: "法国", DE: "德国", IT: "意大利", ES: "西班牙", IN: "印度",
+  TH: "泰国", CA: "加拿大", AU: "澳大利亚", RU: "俄罗斯", BR: "巴西", MX: "墨西哥",
+  SE: "瑞典", DK: "丹麦", NO: "挪威", NL: "荷兰", PL: "波兰", TR: "土耳其",
+  IR: "伊朗", AR: "阿根廷", NZ: "新西兰", IE: "爱尔兰", BE: "比利时", CH: "瑞士",
+  AT: "奥地利", PT: "葡萄牙", CZ: "捷克", HU: "匈牙利", GR: "希腊", IL: "以色列",
+  ZA: "南非", SG: "新加坡", MY: "马来西亚", ID: "印度尼西亚", PH: "菲律宾", VN: "越南",
+  UA: "乌克兰", FI: "芬兰", RO: "罗马尼亚", CL: "智利", CO: "哥伦比亚", EG: "埃及",
+};
 const IMAGE = "https://image.tmdb.org/t/p";
 
 export const img = {
@@ -101,6 +113,10 @@ export function normalizeDetails(raw, type) {
     title: raw.title || raw.name || "未命名",
     original: raw.original_title || raw.original_name || "",
     year: yearFrom(raw),
+    countries: (raw.origin_country || raw.production_countries?.map((c) => c.iso_3166_1) || [])
+      .map((code) => COUNTRY_NAMES[code] || code)
+      .filter(Boolean)
+      .slice(0, 4),
     date: raw.release_date || raw.first_air_date || "",
     poster: raw.poster_path || "",
     backdrop: raw.backdrop_path || "",

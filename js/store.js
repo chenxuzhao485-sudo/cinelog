@@ -41,6 +41,7 @@ export function featuresOf(details) {
     peopleNames: (details.cast || []).slice(0, 10).map((p) => p.name),
     director: [...new Set([...(details.creators || []), ...(details.crewDir || [])].map((p) => p.id))],
     directorNames: [...new Set([...(details.creators || []), ...(details.crewDir || [])].map((p) => p.name))],
+    countries: (details.countries || []).slice(0, 4),
     decade: details.year ? `${Math.floor(details.year / 10) * 10}s` : "",
   };
 }

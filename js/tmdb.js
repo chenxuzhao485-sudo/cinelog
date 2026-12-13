@@ -334,7 +334,14 @@ export class Tmdb {
   async _batch(requests) {
     if (!this.batchTransport) throw new TmdbError("没有配置批量通道", 0);
     // 服务端要求路径带 /3 前缀（跟单条转发保持一致）
-    return this.batchTransport(requests.map((r) => ({ ...r, path: `/3${r.path}` })));
+    // 批量请求原本漏了 language，导致刷片卡片的片名/简介一直是英文
+    return this.batchTransport(
+      requests.map((r) => ({
+        ...r,
+        path: `/3${r.path}`,
+        query: { language: this.lang, ...(r.query || {}) },
+      })),
+    );
   }
 
   /** 批量拉「推荐 / 相似」 */

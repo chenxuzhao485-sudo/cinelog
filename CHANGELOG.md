@@ -5,6 +5,18 @@
 
 ---
 
+## 2.68 · 2026-12-13
+
+**双击海报没反应**
+
+- 原因：拖动逻辑里调了 `host.setPointerCapture()`，#gateRing 一旦抓住指针，
+  后续 `click` / `dblclick` 的 `event.target` 就**只会是 host 本身**，
+  `event.target.closest(".ring__card")` 永远命中不了
+- 修法（双重兜底）：
+  1. `pointerdown` 时先把命中的卡片记到 `host.__pressedCard`
+  2. `dblclick` 再按坐标 `document.elementsFromPoint()` 做一次命中测试
+- 现在双击、单击拖动、双击后退出这三种交互互不干扰
+
 ## 2.66 · 2026-12-13
 
 **双击海报：海报落到左边，右侧展开登录**

@@ -63,6 +63,7 @@ async function call(payload, { retryAuth = true } = {}) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
     });
   } catch (err) {
     throw new ApiError(`连不上服务器：${err.message}`, { status: 0 });
@@ -225,6 +226,7 @@ export async function tmdb(path, params = {}) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "tmdb", token, path: `/3${path}`, query }),
+      signal: AbortSignal.timeout(15000),
       });
     } catch (err) {
       throw new ApiError(`连不上服务器：${err.message}`, { status: 0 });
@@ -262,6 +264,7 @@ export async function tmdbBatch(requests) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "batch", token, requests }),
+      signal: AbortSignal.timeout(15000),
     });
   } catch (err) {
     throw new ApiError(`连不上服务器：${err.message}`, { status: 0 });

@@ -36,6 +36,7 @@ export class FeedEngine {
     this.detailsCache = new Map(); // key -> {t, details}
     this.exploredGenres = new Set(); // 最近探索过的类型，避免连着推同一个
     this.allGenres = []; // 全量类型表，供探索选型
+    this.onDetails = null; // (key, details) => void，详情到手后通知外部回填
     this.busy = false;
     this.kind = "all"; // all | movie | tv | anime
   }
@@ -53,8 +54,14 @@ export class FeedEngine {
   /** 生成一批卡片；失败时不抛错，返回已拿到的部分 */
   /** quick=true：跳过详情，用类型特征直接打分，先把卡片秒出来 */
   async fill(limit = 6, { quick = false } = {}) {
-    if (this.busy) return [];
+    // 上一次若因请求悬挂没结束，超过 20 秒就强制解锁，否则会永远刷不出东西
+    if (this.busy) {
+      if (Date.now() - (this.busyAt || 0) < 20000) return [];
+      console.warn("[feed] 上一次加载卡住了，强制重来");
+      this.busy = false;
+    }
     this.busy = true;
+    this.busyAt = Date.now();
     this.lastError = "";
     try {
       const taste = buildTaste(this.store.tastingEntries());
@@ -87,19 +94,7 @@ export class FeedEngine {
 
       if (quick) {
         // 快速模式：只用类型特征打分，不拉详情（详情在后台补）
-        const fast = coarse.map((entry) => {
-          const item = entry.item;
-          const features = featuresOf({ genreIds: item.genreIds || [] });
-          const scored = fullScore(features, item, taste);
-          return {
-            item: { ...item, features },
-            details: null,
-            features,
-            reasons: explain(features, taste, names, 3),
-            score: scored.score,
-            similarity: scored.similarity,
-          };
-        });
+        const fast = this.cardsFromCoarse(coarse, taste, names);
         const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.35 });
         const merged = interleave(quickPicked, explorePicked);
         for (const card of merged) this.shown.add(card.item.key);
@@ -140,7 +135,9 @@ export class FeedEngine {
         })
         .filter(Boolean);
 
-      const mainPicked = diverseSelect(refined, { limit: mainCount, penalty: 0.35 });
+      // 详情全挂了也不能给用户一个空页面：退回按类型打分
+      const pool = refined.length ? refined : this.cardsFromCoarse(coarse, taste, names);
+      const mainPicked = diverseSelect(pool, { limit: mainCount, penalty: 0.35 });
       const picked = interleave(mainPicked, explorePicked);
       for (const card of picked) this.shown.add(card.item.key);
       return picked;
@@ -156,7 +153,10 @@ export class FeedEngine {
     const fetched = await this.safe(() => this.tmdb.detailsBatch(missing), []);
     const now = Date.now();
     fetched.forEach((details, i) => {
-      if (details) this.detailsCache.set(`${missing[i].type}:${missing[i].id}`, { t: now, details });
+      if (!details) return;
+      const key = `${missing[i].type}:${missing[i].id}`;
+      this.detailsCache.set(key, { t: now, details });
+      this.onDetails?.(key, details);
     });
   }
 
@@ -175,16 +175,27 @@ export class FeedEngine {
     });
     if (!genres.length) return [];
 
-    const exclude = new Set(this.shown);
-    for (const entry of this.store.all()) exclude.add(entry.key);
+    const excludeShown = new Set(this.shown);
+    const library = new Set();
+    for (const entry of this.store.all()) library.add(entry.key);
+    const exclude = new Set([...excludeShown, ...library]);
+
+    // 探索位也要遵守当前的刷片范围，否则选了「电影」还是会冒出剧集
+    const kind = this.kind || "all";
+    const types = kind === "movie" ? ["movie"] : kind === "tv" ? ["tv"] : ["movie", "tv"];
 
     const discovered = await this.safe(
       () =>
         this.tmdb.discoverBatch(
-          genres.flatMap((g) => [
-            { type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: EXPLORE.maxBatchVotes },
-            { type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: EXPLORE.maxBatchVotes },
-          ]),
+          genres.flatMap((g) =>
+            types.map((type) => ({
+              type,
+              genreIds: kind === "anime" ? [16] : [g.id],
+              sort: "vote_average.desc",
+              maxVotes: EXPLORE.maxBatchVotes,
+              keyword: kind === "anime" ? 210024 : "",
+            })),
+          ),
         ),
       [],
     );
@@ -195,6 +206,9 @@ export class FeedEngine {
         if (exclude.has(item.key)) return false;
         if ((item.votes || 0) < 50) return false;
         if ((item.vote || 0) < 6.3) return false; // 探索位也别推烂片
+        if (kind === "movie" && item.type !== "movie") return false;
+        if (kind === "tv" && item.type !== "tv") return false;
+        if (kind === "anime" && !(item.genreIds || []).includes(16)) return false;
         return true;
       }),
     );
@@ -240,6 +254,23 @@ export class FeedEngine {
     return picked;
   }
 
+  /** 只用列表信息（类型/年份/评分）出卡：快速模式用，详情失败时兜底也用 */
+  cardsFromCoarse(coarse, taste, names) {
+    return coarse.map((entry) => {
+      const item = entry.item;
+      const features = featuresOf({ genreIds: item.genreIds || [] });
+      const scored = fullScore(features, item, taste);
+      return {
+        item: { ...item, features },
+        details: null,
+        features,
+        reasons: explain(features, taste, names, 3),
+        score: scored.score,
+        similarity: scored.similarity,
+      };
+    });
+  }
+
   async detailsOf(type, id) {
     const key = `${type}:${id}`;
     const hit = this.detailsCache.get(key);
@@ -251,8 +282,10 @@ export class FeedEngine {
 
   /** 候选池：冷启动走榜单；有口味则「相似推荐 + 类型发现」并发拉 */
   async collect(taste) {
-    const exclude = new Set(this.shown);
-    for (const entry of this.store.all()) exclude.add(entry.key);
+    const excludeShown = new Set(this.shown);
+    const library = new Set();
+    for (const entry of this.store.all()) library.add(entry.key);
+    const exclude = new Set([...excludeShown, ...library]);
 
     const buckets = [];
 
@@ -272,8 +305,8 @@ export class FeedEngine {
       // 类型发现：口味前 3 的类型，电影 + 剧集各一份，压低热度找小众
       const top = topGenres(taste, 3);
       const discoverList = top.flatMap((g) => [
-        { type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 },
-        { type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 },
+        { type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500, page: pickPage() },
+        { type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500, page: pickPage() },
       ]);
 
       // 一次往返全拿回来
@@ -305,11 +338,53 @@ export class FeedEngine {
       }),
     );
 
-    if (kind === "movie") list = list.filter((x) => x.type === "movie");
-    else if (kind === "tv") list = list.filter((x) => x.type === "tv");
-    else if (kind === "anime") list = list.filter((x) => (x.genreIds || []).includes(16));
+    const byKind = (arr) => {
+      if (kind === "movie") return arr.filter((x) => x.type === "movie");
+      if (kind === "tv") return arr.filter((x) => x.type === "tv");
+      if (kind === "anime") return arr.filter((x) => (x.genreIds || []).includes(16));
+      return arr;
+    };
 
-    return list;
+    let out = byKind(list);
+
+    // 这个范围刷完了（候选全被 shown 排除）→ 允许重复，但绝不推片库里已有的
+    if (!out.length) {
+      const again = dedupe(
+        buckets.filter((item) => {
+          if (!item || !item.key) return false;
+          if (library.has(item.key)) return false;
+          if ((item.votes || 0) < 20) return false;
+          if ((item.vote || 0) > 0 && item.vote < 5.8) return false;
+          return true;
+        }),
+      );
+      out = byKind(again);
+      if (out.length) this.shown.clear(); // 新一轮，从头标记
+    }
+
+    // 还是空（这个范围的候选本来就不多）→ 直接按范围拉一批热门，保证有片可刷
+    if (!out.length) {
+      const types = kind === "movie" ? ["movie"] : kind === "tv" ? ["tv"] : ["movie", "tv"];
+      const generic = await Promise.all(
+        types.map((type) =>
+          this.safe(
+            () =>
+              this.tmdb.discover({
+                type,
+                genreIds: kind === "anime" ? [16] : [],
+                keyword: kind === "anime" ? 210024 : "",
+                sort: "popularity.desc",
+                page: pickPage(),
+              }),
+            { items: [] },
+          ),
+        ),
+      );
+      out = byKind(dedupe(generic.flatMap((r) => r.items).filter((x) => x && x.key && !library.has(x.key))));
+      this.shown.clear();
+    }
+
+    return out;
   }
 
   async safe(fn, fallback) {
@@ -325,6 +400,10 @@ export class FeedEngine {
 }
 
 /** 把探索卡均匀插进主推荐里，别一股脑堆在最后 */
+function pickPage() {
+  return 1 + Math.floor(Math.random() * 3);
+}
+
 function interleave(main, explore) {
   if (!explore.length) return main;
   const out = main.slice();

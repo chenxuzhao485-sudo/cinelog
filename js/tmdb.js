@@ -384,9 +384,12 @@ export class Tmdb {
 
   /** 批量做 discover */
   async discoverBatch(list) {
-    const requests = list.map(({ type = "movie", genreIds = [], sort = "popularity.desc", page = 1, maxVotes = 0 }) => {
+    const requests = list.map(({ type = "movie", genreIds = [], sort = "popularity.desc", page = 1, maxVotes = 0, keyword = "", country = "", lang = "" }) => {
       const query = { page, include_adult: false };
       if (genreIds.length) query.with_genres = genreIds.join(",");
+      if (keyword) query.with_keywords = keyword;
+      if (country) query.with_origin_country = country;
+      if (lang) query.with_original_language = lang;
       query.sort_by = sort;
       if (sort === "vote_average.desc") query["vote_count.gte"] = type === "tv" ? 80 : 150;
       if (maxVotes) query["vote_count.lte"] = maxVotes;

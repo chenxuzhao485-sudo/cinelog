@@ -82,6 +82,7 @@ export class FeedEngine {
 
   reset() {
     this.shown.clear();
+    this.relax = 0; // 换一批 / 切范围时回到严格模式
   }
 
   /** 最近刷到过的（跨会话），用来避免每次进站都看到同样几部 */
@@ -131,8 +132,18 @@ export class FeedEngine {
 
 
   /** 生成一批卡片；失败时不抛错，返回已拿到的部分 */
+  /** 抽空时逐级放宽条件，保证"源源不断"，不会一句"没有更多了"就结束 */
+  async fill(limit = 6, opts = {}) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const cards = await this.fillOnce(limit, opts);
+      if (cards.length) return cards;
+      this.relax = Math.min(3, (this.relax || 0) + 1);
+    }
+    return [];
+  }
+
   /** quick=true：跳过详情，用类型特征直接打分，先把卡片秒出来 */
-  async fill(limit = 6, { quick = false } = {}) {
+  async fillOnce(limit = 6, { quick = false } = {}) {
     // 上一次若因请求悬挂没结束，超过 20 秒就强制解锁，否则会永远刷不出东西
     if (this.busy) {
       if (Date.now() - (this.busyAt || 0) < 20000) return [];
@@ -157,8 +168,10 @@ export class FeedEngine {
         this.collect(taste),
         this.buildExploreCards(taste, names, limit),
       ]);
-      // 刷到过 ≥3 次还没反应的先不推，防止同一批反复出现
-      const candidates = rawCandidates.filter((item) => seenCount(item.key) < 3);
+      // 刷到过很多次还没反应的先不推；放宽模式下阈值逐级提高
+      const relax = this.relax || 0;
+      const seenLimit = relax >= 2 ? Infinity : relax === 1 ? 8 : 3;
+      const candidates = rawCandidates.filter((item) => seenCount(item.key) < seenLimit);
       if (!candidates.length) return [];
 
       this.taste = taste;
@@ -450,22 +463,29 @@ export class FeedEngine {
       buckets.push(...tvAnime.items);
     }
 
+    // 抽空时逐级放宽：票数、评分、已刷过滤都会松，保证一直有片可刷
+    const relax = this.relax || 0;
+    const minVotes = relax >= 2 ? 20 : relax === 1 ? 80 : 150;
+    const minVote = relax >= 2 ? 5.5 : relax === 1 ? 6 : 6.5;
+
     let list = dedupe(
       buckets.filter((item) => {
         if (!item || !item.key) return false;
         if (exclude.has(item.key)) return false;
-        if ((item.votes || 0) < 150) return false; // 票太少的不可靠
-        if ((item.vote || 0) > 0 && item.vote < 6.5) return false; // 过滤评价低的
+        if ((item.votes || 0) < minVotes) return false;
+        if ((item.vote || 0) > 0 && item.vote < minVote) return false;
         return true;
       }),
     );
 
     // 源头去重：已经刷到过的片不进候选池，这样它连排序都参与不了
     const unseen = list.filter((item) => seenCount(item.key) === 0);
-    if (unseen.length >= 30) {
+    if (relax >= 2) {
+      // 放宽模式下不再按"刷过没"筛，池子不够就是不够
+    } else if (unseen.length >= 30) {
       list = unseen;
     } else {
-      const lightly = list.filter((item) => seenCount(item.key) < 3);
+      const lightly = list.filter((item) => seenCount(item.key) < (relax === 1 ? 8 : 3));
       if (lightly.length) list = lightly;
     }
 

@@ -1272,6 +1272,7 @@ function tasteFilmsFor(id, limit = 4) {
     if (cluster && galaxyOf(entry) !== cluster) return false;
 
     if (kind === "tag") return (f.keywordNames || []).map((k) => String(k).toLowerCase()).includes(label);
+    if (kind === "brand") return (f.brands || []).includes(label);
     if (kind === "country") return (f.countries || []).includes(label);
     if (kind === "decade") return f.decade === label;
     if (kind === "genre") return gid ? (f.genres || []).map(String).includes(String(gid)) : false;

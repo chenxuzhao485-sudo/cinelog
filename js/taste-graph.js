@@ -31,6 +31,7 @@ const KIND_COLOR = {
   country: { base: "#5b9dff", glow: "91,157,255" },
   decade: { base: "#35d07f", glow: "53,208,127" },
   tag: { base: "#c084fc", glow: "192,132,252" },
+  brand: { base: "#ffd60a", glow: "255,214,10" },
 };
 
 /* 番剧标签：只收常见 keyword，中英对照（TMDB 的 keyword 只有英文） */
@@ -245,6 +246,11 @@ export class TasteGraph {
         }
         for (const country of f.countries || []) ids.push(bump(g.key, "country", country, w));
         if (f.decade) ids.push(bump(g.key, "decade", f.decade, w));
+
+        // 系列（MCU / DCU …）：每个星系单独成球
+        for (const brand of f.brands || []) {
+          ids.push(bump(g.key, "brand", brand, w * 1.4));
+        }
 
         // 只有动漫星系加番剧标签
         if (g.key === "anime") {

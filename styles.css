@@ -152,7 +152,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 }
 .feed-hint { font-size: 12.5px; color: var(--muted-2); }
 .feed-topbar__actions { display: flex; gap: 8px; align-items: center; }
-#feedKind .seg { padding: 5px 11px; }
+#feedKind .seg { padding: 4px 10px; font-size: 12.5px; }
 
 .feed {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
@@ -321,9 +321,27 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .filter-group.grow .input { width: 100%; }
 .filter-label { font-size: 12.5px; color: var(--muted-2); }
 
-.segmented { display: flex; background: rgba(118, 118, 128, 0.14); border: 0; border-radius: 9px; padding: 2px; }
-.seg { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 590; padding: 5px 14px; border-radius: 7px; cursor: pointer; transition: background var(--t) var(--ease), color var(--t) var(--ease); }
-.seg[aria-pressed="true"] { background: rgba(118, 118, 128, 0.44); color: #fff; }
+/* 分段控件：和顶部导航用同一套玻璃语言，只是小一号 */
+.segmented {
+  display: flex; gap: 2px; padding: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 999px;
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+.seg {
+  border: 0; background: none; color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 500; padding: 5px 14px;
+  border-radius: 999px; cursor: pointer; white-space: nowrap;
+  transition: background var(--t) var(--ease), color var(--t) var(--ease);
+}
+.seg:hover { color: var(--text); }
+.seg[aria-pressed="true"] {
+  color: #fff; font-weight: 600;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
 
 .genre-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
 

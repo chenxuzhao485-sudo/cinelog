@@ -59,7 +59,7 @@ const app = {
   genres: { movie: [], tv: [] },
   genreName: {},
   index: new Map(), // key -> item，任何渲染过的卡片都登记在这里，方便按钮反查
-  feed: { loading: false, exhausted: false, cards: [], done: new Set(), observer: null },
+  feed: { loading: false, exhausted: false, cards: [], pending: [], done: new Set(), observer: null },
   search: {
     mode: "discover",
     q: "",
@@ -245,7 +245,7 @@ function pushFeedCache(cards) {
   }));
   const prev = readFeedCacheAll();
   const batches = [...(prev?.batches || []), slim].slice(-FEED_CACHE_BATCHES);
-  writeFeedCache({ at: Date.now(), batches });
+  writeFeedCache({ at: Date.now(), batches, pending: app.feed?.pending || prev?.pending || [] });
 }
 
 function clearFeedCache() {
@@ -257,8 +257,14 @@ function clearFeedCache() {
   }
 }
 
-function saveFeedCache(cards) {
-  pushFeedCache(cards);
+/** 只更新预取队列（不追加新批次） */
+function saveFeedCache(_cards, pending) {
+  const prev = readFeedCacheAll();
+  writeFeedCache({
+    at: Date.now(),
+    batches: prev?.batches || [],
+    pending: pending || [],
+  });
 }
 
 function readFeedCache() {
@@ -266,6 +272,11 @@ function readFeedCache() {
   if (!all?.batches?.length) return null;
   const flat = all.batches.flat();
   return flat.length ? flat : null;
+}
+
+function readPendingCache() {
+  const all = readFeedCacheAll();
+  return Array.isArray(all?.pending) ? all.pending : [];
 }
 
 function paintCachedFeed() {
@@ -277,6 +288,8 @@ function paintCachedFeed() {
     .map((card) => feedCardHtml(card, { genreName: app.genreName }))
     .join("");
   app.feed.cards = cached.slice();
+  // 预取队列也一起恢复（看一批、缓存两批）
+  app.feed.pending = readPendingCache();
   // 让引擎知道这批已经露过面，下一批不会重复
   engine.markShown?.(cached.map((card) => card.item.key));
   for (const el of qsa(".feed-card", track)) {
@@ -400,28 +413,13 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       return;
     }
 
-    track.querySelector(".feed-loading")?.remove();
-    track.insertAdjacentHTML(
-      "beforeend",
-      cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
-    );
-    app.feed.cards.push(...cards);
-    // 第一张的背景图优先加载，首屏别等
-    track.querySelector(".feed-card:not([hidden]) img")?.setAttribute("fetchpriority", "high");
-    // 已经标记过的卡片，进来就显示对应颜色
-    for (const el of qsa(".feed-card", track)) {
-      paintCardState(el, store.get(el.dataset.key)?.status || "");
-    }
-    localizeReasons(track);
-    cards.forEach((c) => remember(c.item));
-    saveFeedCache(cards);
-    app.feed.exhausted = false;
-    qs("#feedEmpty").hidden = true;
+    renderFeedBatch(cards, { reset: initial });
     sentinel.innerHTML = ""; // 空闲时不写"正在找下一批"，滑到底靠 observer 触发
     if (initial) {
       const scrollerEl = qs("#feedScroller");
       if (scrollerEl) scrollerEl.scrollTop = 0;
     }
+    prefetchFeed();
     updateFeedHint();
   } catch (err) {
     track.querySelector(".feed-loading")?.remove();
@@ -437,6 +435,32 @@ async function refreshFeed(initial = false, { force = false } = {}) {
     app.feed.loading = false;
     if (!app.feed.exhausted) observeSentinel();
   }
+}
+
+/** 把一批卡片画进 DOM（实时取到和预取取到都走这里） */
+function renderFeedBatch(cards, { reset = false } = {}) {
+  const track = qs("#feedTrack");
+  if (!track || !cards?.length) return;
+  track.querySelector(".feed-loading")?.remove();
+  if (reset) {
+    track.innerHTML = "";
+    app.feed.cards = [];
+  }
+  track.insertAdjacentHTML(
+    "beforeend",
+    cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
+  );
+  app.feed.cards.push(...cards);
+  track.querySelector(".feed-card:not([hidden]) img")?.setAttribute("fetchpriority", "high");
+  for (const el of qsa(".feed-card", track)) {
+    paintCardState(el, store.get(el.dataset.key)?.status || "");
+  }
+  localizeReasons(track);
+  cards.forEach((c) => remember(c.item));
+  engine.markShown?.(cards.map((c) => c.item.key));
+  pushFeedCache(cards);
+  app.feed.exhausted = false;
+  qs("#feedEmpty").hidden = true;
 }
 
 function updateFeedHint() {
@@ -476,13 +500,56 @@ function observeSentinel() {
   const scroller = qs("#feedScroller");
   if (!sentinel || !scroller) return;
   if (app.feed.observer) app.feed.observer.disconnect();
+
+  // 必须先离开视野再重新进入才触发下一次，否则加载完立刻又命中，
+  // 会出现"连着刷两批"
+  let armed = false;
   app.feed.observer = new IntersectionObserver(
     (entries) => {
-      if (entries.some((e) => e.isIntersecting) && app.view === "feed") refreshFeed(false);
+      const hit = entries.some((e) => e.isIntersecting);
+      if (!hit) {
+        armed = true;
+        return;
+      }
+      if (armed && app.view === "feed") {
+        armed = false;
+        consumeFeed();
+      }
     },
     { root: scroller, rootMargin: "2600px" },
   );
   app.feed.observer.observe(sentinel);
+}
+
+/** 取下一批：优先用预取的，没有再走网络 */
+function consumeFeed() {
+  const next = app.feed.pending?.shift();
+  if (next) {
+    renderFeedBatch(next);
+    prefetchFeed();
+    return;
+  }
+  refreshFeed(false);
+}
+
+/** 后台预取：始终让待用队列里有 2 批，实现"看一批、缓存两批" */
+let prefetching = false;
+function prefetchFeed() {
+  if (prefetching) return;
+  if (app.feed.loading || app.feed.exhausted) return;
+  if ((app.feed.pending?.length || 0) >= 2) return;
+  prefetching = true;
+  engine
+    .fill(8, { quick: true })
+    .then((cards) => {
+      if (!cards.length) return;
+      app.feed.pending = [...(app.feed.pending || []), cards];
+      saveFeedCache(null, app.feed.pending);
+    })
+    .catch(() => {})
+    .finally(() => {
+      prefetching = false;
+    });
 }
 
 /** 把标记状态画到右侧操作栏上：选中项变色，但不锁死 */

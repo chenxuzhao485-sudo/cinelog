@@ -31,7 +31,8 @@ export class FeedEngine {
   }
 
   /** 生成一批卡片；失败时不抛错，返回已拿到的部分 */
-  async fill(limit = 6) {
+  /** quick=true：跳过详情，用类型特征直接打分，先把卡片秒出来 */
+  async fill(limit = 6, { quick = false } = {}) {
     if (this.busy) return [];
     this.busy = true;
     this.lastError = "";
@@ -53,26 +54,59 @@ export class FeedEngine {
         .sort((a, b) => b.score - a.score)
         .slice(0, Math.max(12, limit * 2));
 
-      // 精算：并发拉详情，补上关键词 / 演员 / 导演
-      const refined = (
-        await Promise.all(
-          coarse.map(async (entry) => {
-            const details = await this.safe(() => this.detailsOf(entry.item.type, entry.item.id), null);
-            if (!details) return null;
-            const features = featuresOf(details);
-            const scored = fullScore(features, { ...entry.item, ...details }, taste);
-            const reasons = explain(features, taste, names, 3);
-            return {
-              item: { ...entry.item, ...details },
-              details,
-              features,
-              reasons,
-              score: scored.score,
-              similarity: scored.similarity,
-            };
-          }),
-        )
-      ).filter(Boolean);
+      if (quick) {
+        // 快速模式：只用类型特征打分，不拉详情（详情在后台补）
+        const fast = coarse.map((entry) => {
+          const item = entry.item;
+          const features = featuresOf({ genreIds: item.genreIds || [] });
+          const scored = fullScore(features, item, taste);
+          return {
+            item: { ...item, features },
+            details: null,
+            features,
+            reasons: explain(features, taste, names, 3),
+            score: scored.score,
+            similarity: scored.similarity,
+          };
+        });
+        const quickPicked = diverseSelect(fast, { limit });
+        for (const card of quickPicked) this.shown.add(card.item.key);
+        this.prefetchDetails(quickPicked.map((c) => ({ type: c.item.type, id: c.item.id })));
+        return quickPicked;
+      }
+
+      // 精算：一次批量把详情全拿回来（原来逐个请求，十几个往返）
+      const missing = coarse.filter((entry) => !this.detailsCache.has(`${entry.item.type}:${entry.item.id}`));
+      if (missing.length) {
+        const fetched = await this.safe(
+          () => this.tmdb.detailsBatch(missing.map((e) => ({ type: e.item.type, id: e.item.id }))),
+          [],
+        );
+        const now = Date.now();
+        fetched.forEach((details, i) => {
+          if (!details) return;
+          this.detailsCache.set(`${missing[i].item.type}:${missing[i].item.id}`, { t: now, details });
+        });
+      }
+
+      const refined = coarse
+        .map((entry) => {
+          const hit = this.detailsCache.get(`${entry.item.type}:${entry.item.id}`);
+          if (!hit) return null;
+          const details = hit.details;
+          const features = featuresOf(details);
+          const scored = fullScore(features, { ...entry.item, ...details }, taste);
+          const reasons = explain(features, taste, names, 3);
+          return {
+            item: { ...entry.item, ...details },
+            details,
+            features,
+            reasons,
+            score: scored.score,
+            similarity: scored.similarity,
+          };
+        })
+        .filter(Boolean);
 
       const picked = diverseSelect(refined, { limit });
       for (const card of picked) this.shown.add(card.item.key);
@@ -80,6 +114,17 @@ export class FeedEngine {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** 后台把详情补齐，下一批就能用上演员/关键词等特征 */
+  async prefetchDetails(list) {
+    const missing = list.filter((x) => !this.detailsCache.has(`${x.type}:${x.id}`));
+    if (!missing.length) return;
+    const fetched = await this.safe(() => this.tmdb.detailsBatch(missing), []);
+    const now = Date.now();
+    fetched.forEach((details, i) => {
+      if (details) this.detailsCache.set(`${missing[i].type}:${missing[i].id}`, { t: now, details });
+    });
   }
 
   async detailsOf(type, id) {
@@ -106,28 +151,24 @@ export class FeedEngine {
       ]);
       buckets.push(...trending.items, ...topMovie.items, ...topTv.items);
     } else {
-      // 1) 从看过的片子里随机挑 3 部当种子，并发拉「推荐」；第一个种子再补一份「相似」
+      // 种子：随机挑 3 部看过的拉「推荐」，第一个再补一份「相似」
       const seeds = pickSeeds(this.store.tastingEntries(), 3);
-      const seedTasks = seeds.map((seed) =>
-        this.safe(() => this.tmdb.related(seed.type, seed.id, "recommendations"), { items: [] }),
-      );
-      if (seeds[0]) {
-        seedTasks.push(this.safe(() => this.tmdb.related(seeds[0].type, seeds[0].id, "similar"), { items: [] }));
-      }
+      const relatedList = seeds.map((s) => ({ type: s.type, id: s.id, mode: "recommendations" }));
+      if (seeds[0]) relatedList.push({ type: seeds[0].type, id: seeds[0].id, mode: "similar" });
 
-      // 2) 按口味前 3 的类型做发现，压低热度找小众（movie / tv 一起发）
+      // 类型发现：口味前 3 的类型，电影 + 剧集各一份，压低热度找小众
       const top = topGenres(taste, 3);
-      const discoverTasks = top.flatMap((g) => [
-        this.safe(() => this.tmdb.discover({ type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 }), {
-          items: [],
-        }),
-        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 }), {
-          items: [],
-        }),
+      const discoverList = top.flatMap((g) => [
+        { type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 },
+        { type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: 2500 },
       ]);
 
-      const results = await Promise.all([...seedTasks, ...discoverTasks]);
-      for (const res of results) buckets.push(...res.items);
+      // 一次往返全拿回来
+      const [related, discovered] = await Promise.all([
+        this.safe(() => this.tmdb.relatedBatch(relatedList), []),
+        this.safe(() => this.tmdb.discoverBatch(discoverList), []),
+      ]);
+      buckets.push(...related, ...discovered);
     }
 
     return dedupe(

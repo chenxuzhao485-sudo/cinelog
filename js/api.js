@@ -233,3 +233,29 @@ export async function tmdb(path, params = {}) {
     inflight.delete(cacheKey);
   }
 }
+/** 批量转发：一次往返拿多个 TMDB 结果，顺序与入参一致 */
+export async function tmdbBatch(requests) {
+  const token = getToken();
+  let res;
+  try {
+    res = await fetch(API_BASE, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "batch", token, requests }),
+    });
+  } catch (err) {
+    throw new ApiError(`连不上服务器：${err.message}`, { status: 0 });
+  }
+
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    throw new ApiError("接口返回了无法解析的内容", { status: res.status });
+  }
+  if (!res.ok || json?.ok === false) {
+    throw new ApiError(json?.error || `服务器返回 HTTP ${res.status}`, { status: res.status, auth: res.status === 401 });
+  }
+  return json.results || [];
+}

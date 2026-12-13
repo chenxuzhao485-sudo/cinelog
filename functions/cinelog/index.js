@@ -279,6 +279,29 @@ function mergeSlice(server, incoming) {
 
 /* ============================ TMDB 转发 ============================ */
 
+/* 响应缓存：同一实例内命中直接返回，省一次上游往返 */
+const TMDB_CACHE_TTL = 10 * 60 * 1000;
+const TMDB_CACHE_MAX = 300;
+const tmdbCache = new Map();
+
+function cacheGet(key) {
+  const hit = tmdbCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.t > TMDB_CACHE_TTL) {
+    tmdbCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+function cacheSet(key, entry) {
+  if (tmdbCache.size >= TMDB_CACHE_MAX) {
+    const oldest = tmdbCache.keys().next().value;
+    if (oldest !== undefined) tmdbCache.delete(oldest);
+  }
+  tmdbCache.set(key, { ...entry, t: Date.now() });
+}
+
 let tmdbIp = "";
 
 async function resolveTmdbIp() {
@@ -320,33 +343,11 @@ function httpsGet(ip, hostname, pathWithQuery, headers) {
   });
 }
 
-/* TMDB 响应缓存：同一实例内命中直接返回，省掉一次上游往返 */
-const TMDB_CACHE_TTL = 10 * 60 * 1000;
-const TMDB_CACHE_MAX = 240;
-const tmdbCache = new Map();
-
-function cacheGet(key) {
-  const hit = tmdbCache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.t > TMDB_CACHE_TTL) {
-    tmdbCache.delete(key);
-    return null;
-  }
-  return hit;
-}
-
-function cacheSet(key, entry) {
-  if (tmdbCache.size >= TMDB_CACHE_MAX) {
-    const oldest = tmdbCache.keys().next().value;
-    if (oldest !== undefined) tmdbCache.delete(oldest);
-  }
-  tmdbCache.set(key, { ...entry, t: Date.now() });
-}
-
-async function proxyTmdb(restPath, query) {
+/** 真正请求 TMDB：先走备用域名，失败再走「DoH 解析 + 按 IP 连接」 */
+async function fetchTmdb(restPath, query) {
   const key = String(process.env.TMDB_KEY || "").trim();
-  if (!key) return fail(500, "服务端还没配置 TMDB Key（环境变量 TMDB_KEY）");
-  if (!/^\/3\/[A-Za-z0-9._\-/]*$/.test(restPath)) return fail(400, "非法的接口路径");
+  if (!key) throw new Error("服务端还没配置 TMDB Key（环境变量 TMDB_KEY）");
+  if (!/^\/3\/[A-Za-z0-9._\-/]*$/.test(restPath)) throw new Error("非法的接口路径");
 
   const params = new URLSearchParams(query || {});
   const headers = { accept: "application/json" };
@@ -358,52 +359,71 @@ async function proxyTmdb(restPath, query) {
   }
   const qs = params.toString();
   const cacheKey = `${restPath}?${qs}`;
-  const cached = cacheGet(cacheKey);
-  if (cached) {
-    return {
-      statusCode: cached.status,
-      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=120" },
-      body: cached.body,
-    };
-  }
 
-  // api.themoviedb.org 的域名在大陆被污染，备用域名 api.tmdb.org 可直连
-  let upstream = null;
+  const cached = cacheGet(cacheKey);
+  if (cached) return { status: cached.status, body: cached.body };
+
+  let status = 0;
   let text = "";
   try {
-    upstream = await fetch(`https://api.tmdb.org${restPath}${qs ? `?${qs}` : ""}`, {
+    const res = await fetch(`https://api.tmdb.org${restPath}${qs ? `?${qs}` : ""}`, {
       headers,
       signal: AbortSignal.timeout(9000),
     });
-    text = await upstream.text();
+    status = res.status;
+    text = await res.text();
   } catch {
-    try {
-      const ip = await resolveTmdbIp();
-      const res = await httpsGet(ip, "api.themoviedb.org", `${restPath}?${qs}`, {
-        accept: "application/json",
-        ...(headers.authorization ? { authorization: headers.authorization } : {}),
-      });
-      upstream = { status: res.status, headers: new Headers(res.headers) };
-      text = res.body;
-    } catch (err) {
-      return fail(502, `转发失败：${err.message}`);
-    }
+    const ip = await resolveTmdbIp();
+    const res = await httpsGet(ip, "api.themoviedb.org", `${restPath}?${qs}`, {
+      accept: "application/json",
+      ...(headers.authorization ? { authorization: headers.authorization } : {}),
+    });
+    status = res.status;
+    text = res.body;
   }
 
-  if (upstream.status === 200 && text.length < 400000) {
-    cacheSet(cacheKey, { status: upstream.status, body: text });
-  }
-
-  return {
-    statusCode: upstream.status,
-    headers: {
-      "content-type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
-      "cache-control": "public, max-age=120",
-    },
-    body: text,
-  };
+  if (status === 200 && text.length < 400000) cacheSet(cacheKey, { status, body: text });
+  return { status, body: text };
 }
 
+/** 单个转发（给仍需直接访问的场景） */
+async function proxyTmdb(restPath, query) {
+  try {
+    const { status, body } = await fetchTmdb(restPath, query);
+    return {
+      statusCode: status,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=120" },
+      body,
+    };
+  } catch (err) {
+    return fail(502, `转发失败：${err.message}`);
+  }
+}
+
+/** 批量转发：一次请求里并发打多个 TMDB 接口，把十几次往返压成一次 */
+async function proxyTmdbBatch(list) {
+  if (!Array.isArray(list) || !list.length) return fail(400, "requests 不能为空");
+  if (list.length > 40) return fail(400, "一次最多 40 个请求");
+
+  const results = await Promise.all(
+    list.map(async (req) => {
+      try {
+        const { status, body } = await fetchTmdb(String(req.path || ""), req.query || {});
+        let data = null;
+        try {
+          data = body ? JSON.parse(body) : null;
+        } catch {
+          return { ok: false, status, error: "TMDB 返回了无法解析的内容" };
+        }
+        return { ok: status === 200, status, data };
+      } catch (err) {
+        return { ok: false, status: 0, error: String(err?.message || err) };
+      }
+    }),
+  );
+
+  return send(200, { ok: true, results });
+}
 /* ============================ 业务动作 ============================ */
 
 async function handleLogin(body) {
@@ -494,6 +514,11 @@ exports.main = async (event) => {
         const auth = verifyToken(token);
         if (!auth.ok) return fail(401, "登录已过期，请重新登录");
         return await proxyTmdb(String(body.path || "/3/configuration"), body.query || {});
+      }
+      case "batch": {
+        const auth = verifyToken(token);
+        if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+        return await proxyTmdbBatch(body.requests);
       }
       default:
         return fail(400, "未知的 action");

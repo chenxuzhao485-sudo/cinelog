@@ -133,8 +133,9 @@ export function normalizeDetails(raw, type) {
 }
 
 export class Tmdb {
-  constructor(key = "", { base = DEFAULT_BASE, secret = "", lang = "zh-CN", transport = null } = {}) {
+  constructor(key = "", { base = DEFAULT_BASE, secret = "", lang = "zh-CN", transport = null, batchTransport = null } = {}) {
     this.transport = transport;
+    this.batchTransport = batchTransport;
     this.key = String(key || "").trim();
     this.base = normalizeBase(base);
     this.secret = String(secret || "").trim();
@@ -149,8 +150,9 @@ export class Tmdb {
     return this.key.length > 0;
   }
 
-  configure({ key, base, secret, lang, transport } = {}) {
+  configure({ key, base, secret, lang, transport, batchTransport } = {}) {
     if (transport !== undefined) this.transport = transport;
+    if (batchTransport !== undefined) this.batchTransport = batchTransport;
     if (key !== undefined) this.key = String(key || "").trim();
     if (base !== undefined) this.base = normalizeBase(base);
     if (secret !== undefined) this.secret = String(secret || "").trim();
@@ -325,6 +327,75 @@ export class Tmdb {
       }
       throw err;
     }
+  }
+
+/* ---------------- 批量接口（把多次往返压成一次） ---------------- */
+
+  async _batch(requests) {
+    if (!this.batchTransport) throw new TmdbError("没有配置批量通道", 0);
+    // 服务端要求路径带 /3 前缀（跟单条转发保持一致）
+    return this.batchTransport(requests.map((r) => ({ ...r, path: `/3${r.path}` })));
+  }
+
+  /** 批量拉「推荐 / 相似」 */
+  async relatedBatch(list) {
+    const requests = list.map((x) => ({ path: `/${x.type}/${x.id}/${x.mode || "recommendations"}`, query: { page: 1 } }));
+    const results = await this._batch(requests);
+    const items = [];
+    results.forEach((r, i) => {
+      if (!r?.ok) return;
+      for (const raw of r.data?.results || []) {
+        const item = normalizeItem(raw, list[i].type);
+        if (item) items.push(item);
+      }
+    });
+    return items;
+  }
+
+  /** 批量做 discover */
+  async discoverBatch(list) {
+    const requests = list.map(({ type = "movie", genreIds = [], sort = "popularity.desc", page = 1, maxVotes = 0 }) => {
+      const query = { page, include_adult: false };
+      if (genreIds.length) query.with_genres = genreIds.join(",");
+      query.sort_by = sort;
+      if (sort === "vote_average.desc") query["vote_count.gte"] = type === "tv" ? 80 : 150;
+      if (maxVotes) query["vote_count.lte"] = maxVotes;
+      return { path: `/discover/${type}`, query };
+    });
+
+    const results = await this._batch(requests);
+    const items = [];
+    results.forEach((r, i) => {
+      if (!r?.ok) return;
+      for (const raw of r.data?.results || []) {
+        const item = normalizeItem(raw, list[i].type);
+        if (item) items.push(item);
+      }
+    });
+    return items;
+  }
+
+  /** 批量拉详情（推荐精算用），返回与入参同序的数组，失败位置是 null */
+  async detailsBatch(list) {
+    const requests = list.map(({ type, id }) => ({
+      path: `/${type}/${id}`,
+      query: {
+        append_to_response:
+          type === "tv"
+            ? "credits,keywords,recommendations,similar,videos,external_ids,aggregate_credits"
+            : "credits,keywords,recommendations,similar,videos,external_ids",
+      },
+    }));
+
+    const results = await this._batch(requests);
+    return results.map((r, i) => {
+      if (!r?.ok || !r.data) return null;
+      try {
+        return normalizeDetails(r.data, list[i].type);
+      } catch {
+        return null;
+      }
+    });
   }
 
   async related(type, id, mode = "recommendations", page = 1) {

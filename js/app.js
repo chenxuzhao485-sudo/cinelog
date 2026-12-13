@@ -20,6 +20,7 @@ import { debounce, qs, qsa } from "./util.js";
 
 const tmdb = new Tmdb("server", {
   transport: (path, params) => api.tmdb(path, params),
+  batchTransport: (requests) => api.tmdbBatch(requests),
 });
 
 const engine = new FeedEngine({ tmdb, store });
@@ -74,25 +75,41 @@ async function init() {
 /** 已登录：拉共享片库 → 进入主界面 */
 async function startShared() {
   hideGate();
-  setSyncState("busy");
-  try {
-    const remote = await api.pull();
-    if (remote) {
-      applyingRemote = true;
-      store.merge(remote);
+
+  // 先用本地缓存立刻渲染，云端数据在后台拉，不挡首屏
+  const syncing = (async () => {
+    setSyncState("busy");
+    try {
+      const remote = await api.pull();
+      if (remote) {
+        applyingRemote = true;
+        store.merge(remote);
+        applyingRemote = false;
+        if (app.view === "library") renderLibrary();
+        updateFeedHint();
+      }
+      setSyncState("ok");
+    } catch (err) {
       applyingRemote = false;
+      setSyncState("err");
+      if (err.needsLogin) {
+        showGate("登录已过期，请重新输入口令");
+        return;
+      }
+      toast(err.message || "拉取云端数据失败", "err");
     }
-    setSyncState("ok");
-  } catch (err) {
-    applyingRemote = false;
-    setSyncState("err");
-    if (err.needsLogin) {
-      showGate("登录已过期，请重新输入口令");
-      return;
-    }
-    toast(err.message || "拉取共享数据失败", "err");
-  }
+  })();
+
   await bootData();
+  syncing.catch(() => {});
+
+  // 空闲时预取下一批，滑动时就不用等
+  const warm = () => {
+    if (app.feed.loading) return;
+    refreshFeed(false);
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 4000 });
+  else setTimeout(warm, 3000);
 }
 
 async function bootData() {
@@ -106,7 +123,8 @@ async function bootData() {
     toast(err.message || "加载分类失败", "err");
   }
 
-  await Promise.all([refreshFeed(true), renderLibrary(), runSearch({ reset: true })]);
+  // 搜索页改成打开时再加载，启动时少发两个请求
+  await Promise.all([refreshFeed(true), renderLibrary()]);
 }
 
 /* ============================ 视图路由 ============================ */
@@ -146,7 +164,7 @@ async function refreshFeed(initial = false) {
   }
 
   try {
-    const cards = await engine.fill(6);
+    const cards = await engine.fill(6, { quick: initial });
     if (initial) track.innerHTML = "";
 
     if (!cards.length) {

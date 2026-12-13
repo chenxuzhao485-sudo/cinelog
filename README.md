@@ -6,6 +6,7 @@
 
 - 在线体验：**https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/**
 - 代码仓库：[GitHub](https://github.com/chenxuzhao485-sudo/cinelog) · [Gitee](https://gitee.com/Sagiri12138/cinelog)
+- 推送：`pwsh scripts/push.ps1` 只推 GitHub；大版本节点再加 `-Mirror` 同步 Gitee
 - [更新日志](./CHANGELOG.md) · [安全与隐私](./SECURITY.md) · [开源协议 MIT](./LICENSE) · [Bug 审计](./docs/BUG-AUDIT.md)
 
 > 打开后可以直接注册：登录门点「没有账号？创建一个」，填用户名（拼音小写）+ 口令 + 邀请码。

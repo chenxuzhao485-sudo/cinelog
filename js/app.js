@@ -275,6 +275,8 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
     );
     app.feed.cards.push(...cards);
+    // 第一张的背景图优先加载，首屏别等
+    track.querySelector(".feed-card:not([hidden]) img")?.setAttribute("fetchpriority", "high");
     // 已经标记过的卡片，进来就显示对应颜色
     for (const el of qsa(".feed-card", track)) {
       paintCardState(el, store.get(el.dataset.key)?.status || "");
@@ -744,62 +746,6 @@ function renderSearchGrid() {
 
 /* ============================ 详情 ============================ */
 
-/** 预告片播放层：YouTube 内嵌 + B 站兜底（国内 YouTube 打不开） */
-function closeTrailer() {
-  document.querySelector(".trailer-layer")?.remove();
-  document.removeEventListener("keydown", escCloseTrailer);
-}
-
-function escCloseTrailer(event) {
-  if (event.key === "Escape") closeTrailer();
-}
-
-function openTrailer(key, details) {
-  closeTrailer();
-  const title = details?.title || details?.original || "";
-  const biliUrl = `https://www.bilibili.com/search?keyword=${encodeURIComponent(`${title} 预告片`)}`;
-
-  const layer = document.createElement("div");
-  layer.className = "trailer-layer";
-  layer.innerHTML = `
-    <div class="trailer-layer__scrim" data-trailer-close="1"></div>
-    <div class="trailer-layer__inner">
-      <button class="trailer-layer__close" type="button" data-trailer-close="1" aria-label="关闭">✕</button>
-      <div class="trailer-layer__card">
-        <p class="trailer-layer__title">${title ? escapeHtmlText(title) : "预告片"}</p>
-        <p class="trailer-layer__hint">TMDB 的预告片都托管在 YouTube，国内直连打不开。</p>
-        <div class="trailer-layer__actions">
-          <a class="btn btn--primary" href="${biliUrl}" target="_blank" rel="noopener">去 B 站看</a>
-          <button class="btn btn--ghost" type="button" data-trailer-youtube="${escapeHtmlText(key)}">用 YouTube 播放</button>
-        </div>
-      </div>
-    </div>`;
-
-  document.body.appendChild(layer);
-
-  layer.addEventListener("click", (event) => {
-    if (event.target.closest("[data-trailer-close]")) {
-      closeTrailer();
-      return;
-    }
-    const yt = event.target.closest("[data-trailer-youtube]");
-    if (yt) {
-      const inner = layer.querySelector(".trailer-layer__inner");
-      inner.innerHTML = `
-        <div class="trailer-layer__box">
-          <button class="trailer-layer__close" type="button" data-trailer-close="1" aria-label="关闭">✕</button>
-          <iframe
-            src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt.dataset.trailerYoutube)}?autoplay=1&rel=0"
-            title="预告片"
-            allow="autoplay; encrypted-media; picture-in-picture"
-            allowfullscreen
-          ></iframe>
-        </div>`;
-    }
-  });
-  document.addEventListener("keydown", escCloseTrailer);
-}
-
 /** 找到某个条目在页面上的海报图，用于共享元素转场 */
 function posterFor(key) {
   const k = String(key).replace(/"/g, '\\"');
@@ -880,11 +826,6 @@ async function openDetail(key) {
 function wireDetail(details) {
   const box = qs(".modal__box");
   if (!box) return;
-
-  const trailerBtn = box.querySelector("[data-trailer]");
-  if (trailerBtn) {
-    trailerBtn.addEventListener("click", () => openTrailer(trailerBtn.dataset.trailer, details));
-  }
 
   /** 详情 → 可入库的 item（带上推荐特征） */
   const detailItem = () => ({

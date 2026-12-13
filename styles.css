@@ -421,6 +421,9 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   position: relative; background: none; border: 0; border-radius: 0;
   cursor: pointer; display: flex; flex-direction: column;
   transition: transform var(--t) var(--ease);
+  /* 片库动辄上百张海报，屏幕外的卡片先跳过渲染 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 250px;
 }
 .card:hover, .card:focus-visible { transform: translateY(-3px); outline: none; }
 .card:focus-visible .card__poster { outline-color: var(--accent); }
@@ -598,32 +601,6 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 }
 .skeleton--card { aspect-ratio: 2 / 3; }
 @keyframes shimmer { to { background-position: -220% 0; } }
-
-/* ---------- 预告片播放层 ---------- */
-.trailer-layer { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 20px; }
-.trailer-layer__scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.86); backdrop-filter: blur(16px) saturate(140%); }
-.trailer-layer__inner { position: relative; width: min(960px, 100%); display: flex; flex-direction: column; gap: 10px; }
-.trailer-layer__box {
-  position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000;
-  border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
-}
-.trailer-layer__box iframe { width: 100%; height: 100%; border: 0; display: block; }
-.trailer-layer__close {
-  position: absolute; top: 10px; right: 10px; z-index: 2;
-  width: 34px; height: 34px; display: grid; place-items: center;
-  border: 0; border-radius: 50%; cursor: pointer;
-  background: rgba(20, 20, 22, 0.75); color: #fff; font-size: 13px;
-  backdrop-filter: blur(12px);
-}
-/* 先让用户选：B 站跳转 or YouTube 内嵌 */
-.trailer-layer__card {
-  width: min(420px, 100%); margin: 0 auto; padding: 26px 24px 22px;
-  background: rgba(22, 22, 25, 0.96); border: 1px solid var(--line);
-  border-radius: 18px; text-align: center; box-shadow: var(--shadow-pop);
-}
-.trailer-layer__title { margin: 0 0 8px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
-.trailer-layer__hint { margin: 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.6; }
-.trailer-layer__actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 
 /* ---------- 弹窗 ---------- */
 /* 共享元素转场：海报从卡片位置飞到弹窗里 */

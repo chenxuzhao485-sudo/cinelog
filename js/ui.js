@@ -50,6 +50,12 @@ const zh = (map, value) => (value ? map[value] || value : "");
 /** 评分档位：高分绿、中段金、低分灰 */
 const scoreTier = (vote) => (vote >= 8 ? "high" : vote >= 6.5 ? "mid" : "low");
 
+/** 刷片背景图：给手机上换成 w780，别一上来就下 1280 */
+const backdropSrcset = (path) =>
+  path && !String(path).startsWith("http")
+    ? ` srcset="${escapeHtml(img.backdrop(path, "w780"))} 780w, ${escapeHtml(img.backdrop(path, "w1280"))} 1280w" sizes="100vw"`
+    : "";
+
 const metaJoin = (parts) =>
   parts.filter(Boolean).join('<span class="dot">·</span>');
 
@@ -90,7 +96,7 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
   return `
 <article class="feed-card" data-key="${escapeHtml(item.key)}" data-act="detail">
   <div class="feed-card__bg">
-    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}" alt="" decoding="async" />` : ""}
+    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}"${backdropSrcset(item.backdrop)} alt="" decoding="async" />` : ""}
   </div>
   <div class="feed-card__inner">
     <div class="feed-card__poster">
@@ -187,9 +193,6 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
   const links = [
     details.imdb
       ? `<a class="btn btn--small btn--ghost" href="https://www.imdb.com/title/${escapeHtml(details.imdb)}" target="_blank" rel="noopener">IMDb</a>`
-      : "",
-    details.trailer
-      ? `<button class="btn btn--small btn--ghost" type="button" data-trailer="${escapeHtml(details.trailer.key)}">预告片</button>`
       : "",
     `<a class="btn btn--small btn--ghost" href="https://www.themoviedb.org/${details.type}/${details.id}" target="_blank" rel="noopener">TMDB</a>`,
   ]

@@ -4,6 +4,7 @@
  */
 
 import { storage } from "./util.js";
+import { isAnimeEntry } from "./kind.js";
 
 const LS_KEY = "cinelog.state.v2";
 const VERSION = 2;
@@ -235,6 +236,16 @@ export class Store {
       if (String(e.key || "").startsWith("anilist:")) continue;
       for (const g of e.features?.genres || []) genreCount.set(g, (genreCount.get(g) || 0) + 1);
     }
+
+    // 看过里的构成：电影 / 剧集 / 动漫
+    let movie = 0;
+    let tv = 0;
+    let anime = 0;
+    for (const e of watched) {
+      if (isAnimeEntry(e)) anime += 1;
+      else if (e.type === "movie") movie += 1;
+      else tv += 1;
+    }
     return {
       watched: watched.length,
       wish: wish.length,
@@ -243,6 +254,7 @@ export class Store {
       rated: rated.length,
       avgRating: Math.round(avg * 10) / 10,
       genres: [...genreCount.entries()].sort((a, b) => b[1] - a[1]),
+      byKind: { movie, tv, anime },
     };
   }
 

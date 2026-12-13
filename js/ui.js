@@ -366,18 +366,14 @@ export function personHeadHtml(person, count = 0) {
 
 export function statsHtml(counts, genreName = {}) {
   const watched = counts.watched || 0;
-  const wish = counts.wish || 0;
-  const progress = counts.inProgress || 0;
-  const sum = Math.max(1, watched + wish + progress);
-  const share = (n) => (n > 0 ? Math.max(4, Math.round((n / sum) * 100)) : 0);
+  const { movie = 0, tv = 0, anime = 0 } = counts.byKind || {};
+  const sum = Math.max(1, movie + tv + anime);
+  const share = (n) => (n > 0 ? Math.max(3, Math.round((n / sum) * 100)) : 0);
 
-  const top = counts.genres
-    .slice(0, 2)
+  const top = (counts.genres || [])
+    .slice(0, 5)
     .map(([id, n]) => ({ name: genreName[id] || `#${id}`, n }));
   const maxTop = Math.max(1, ...top.map((t) => t.n));
-
-  const rating = counts.rated ? counts.avgRating.toFixed(1) : "—";
-  const stars = counts.rated ? Math.round(counts.avgRating / 2) : 0;
 
   const tasteRows = top.length
     ? top
@@ -395,20 +391,16 @@ export function statsHtml(counts, genreName = {}) {
 <div class="stat stat--hero">
   <div class="stat__kicker">看过</div>
   <div class="stat__xl">${watched}</div>
-  <div class="stat-bar" role="img" aria-label="片库构成：看过 ${watched}，想看 ${wish}，追剧中 ${progress}">
-    <i class="is-watched" style="width:${share(watched)}%"></i>
-    <i class="is-wish" style="width:${share(wish)}%"></i>
-    <i class="is-progress" style="width:${share(progress)}%"></i>
+  <div class="stat-bar" role="img" aria-label="看过构成：电影 ${movie}，剧集 ${tv}，动漫 ${anime}">
+    <i class="is-movie" style="width:${share(movie)}%"></i>
+    <i class="is-tv" style="width:${share(tv)}%"></i>
+    <i class="is-anime" style="width:${share(anime)}%"></i>
   </div>
   <div class="stat__legend">
-    <span><b class="dot-watched"></b>想看 ${wish}</span>
-    <span><b class="dot-progress"></b>追剧中 ${progress}</span>
+    <span><b class="dot-movie"></b>电影 ${movie}</span>
+    <span><b class="dot-tv"></b>剧集 ${tv}</span>
+    <span><b class="dot-anime"></b>动漫 ${anime}</span>
   </div>
-</div>
-<div class="stat stat--rating">
-  <div class="stat__kicker">平均评分</div>
-  <div class="stat__xl stat__xl--gold">${rating}</div>
-  <div class="stat__stars" aria-hidden="true">${"★".repeat(stars)}${"☆".repeat(Math.max(0, 5 - stars))}</div>
 </div>
 <div class="stat stat--taste">
   <div class="stat__kicker">偏好类型</div>

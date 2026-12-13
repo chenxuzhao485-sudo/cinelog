@@ -1413,9 +1413,16 @@ async function ensureTaste() {
 /** 老数据没有国家字段：进这个页面时补一次，最多 40 部 */
 async function backfillCountries() {
   if (app.taste.backfilling) return;
+  // 老数据缺国家，也缺「系列 / 平台」——一起补，否则影谱的 MCU 筛选永远是空的
   const missing = store
     .all()
-    .filter((e) => e.features && (!e.features.countries || !e.features.countries.length))
+    .filter(
+      (e) =>
+        e.features &&
+        ((!e.features.countries || !e.features.countries.length) ||
+          !e.features.brands ||
+          !e.features.brands.length),
+    )
     .slice(0, 40);
   if (!missing.length) {
     paintTasteHint();
@@ -1429,7 +1436,14 @@ async function backfillCountries() {
       const entry = missing[i];
       if (!d) return;
       const countries = (d.countries || []).slice(0, 4);
-      store.update(entry.key, { features: { ...entry.features, countries } });
+      store.update(entry.key, {
+        features: {
+          ...entry.features,
+          countries,
+          brands: d.brands || [],
+          platforms: d.platforms || [],
+        },
+      });
     });
     if (app.taste.graph) {
       app.taste.graph.genreName = { ...app.genreName };
@@ -1441,6 +1455,14 @@ async function backfillCountries() {
   } finally {
     app.taste.backfilling = false;
     paintTasteHint();
+    // 还有缺的：接着补几轮（每次最多 40 部，避免一次请求过大）
+    app.taste.backfillRounds = (app.taste.backfillRounds || 0) + 1;
+    const stillMissing = store
+      .all()
+      .some((e) => e.features && (!e.features.brands || !e.features.brands.length));
+    if (stillMissing && app.taste.backfillRounds < 6) {
+      setTimeout(() => backfillCountries().catch(() => {}), 1200);
+    }
   }
 }
 

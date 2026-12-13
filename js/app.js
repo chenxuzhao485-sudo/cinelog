@@ -33,12 +33,6 @@ const tmdb = new Tmdb("server", {
 
 const engine = new FeedEngine({ tmdb, store });
 
-/** 口味标签：存在本地设置里，多选即加权，不做硬筛选 */
-function currentTags() {
-  const saved = store.settings.tags;
-  return Array.isArray(saved) ? saved : [];
-}
-
 // 快速模式先出卡、详情后到：把简介补到已经渲染出来的卡片上
 engine.onDetails = (key, details) => {
   if (!details?.overview) return;
@@ -872,65 +866,6 @@ function wireDetail(details) {
 
 /** 首次进入才创建画布；之后只更新数据 */
 /* ============================ 口味标签 ============================ */
-
-/** 多选口味标签：加权，不硬筛 */
-function openTagPicker() {
-  const tags = tagsForKind(engine.kind || "all");
-  const selected = new Set(currentTags());
-
-  openModal(`
-<div class="settings">
-  <h2>口味偏好</h2>
-  <p class="note">
-    多选标签会让推荐更偏向这些方向。<b>不会</b>排除其他类型——只是加权，
-    所以原来的探索位仍然会给你推没看过的东西。
-  </p>
-  <div class="row" id="tagChips" style="flex-wrap:wrap;gap:10px">
-    ${tags
-      .map(
-        (t) =>
-          `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${selected.has(t.id)}">${t.label}</button>`,
-      )
-      .join("")}
-  </div>
-  <p class="hint" id="tagHint" style="margin-top:12px"></p>
-  <div class="row" style="margin-top:16px">
-    <button class="btn btn--primary" id="btnTagSave" type="button">应用</button>
-    <button class="btn" id="btnTagClear" type="button">清空</button>
-  </div>
-</div>`);
-
-  const box = qs(".modal__box");
-  const chips = qsa("[data-tag]", box);
-  const hint = qs("#tagHint", box);
-  const refreshHint = () => {
-    const picked = chips.filter((c) => c.getAttribute("aria-pressed") === "true");
-    hint.textContent = picked.length ? `已选 ${picked.length} 个：${picked.map((c) => c.textContent).join("、")}` : "未选择任何偏好，按默认口味推荐";
-  };
-  refreshHint();
-
-  for (const chip of chips) {
-    chip.addEventListener("click", () => {
-      chip.setAttribute("aria-pressed", String(chip.getAttribute("aria-pressed") !== "true"));
-      refreshHint();
-    });
-  }
-
-  qs("#btnTagClear", box).addEventListener("click", () => {
-    for (const chip of chips) chip.setAttribute("aria-pressed", "false");
-    refreshHint();
-  });
-
-  qs("#btnTagSave", box).addEventListener("click", async () => {
-    const picked = chips.filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.dataset.tag);
-    store.updateSettings({ tags: picked });
-    engine.setTags(picked);
-    engine.reset();
-    closeModal();
-    toast(picked.length ? `已按 ${picked.length} 个口味加权` : "已清除口味偏好", "ok");
-    await refreshFeed(true, { force: true });
-  });
-}
 /** 某个标签下、你库里评分最高的几部片（只在该标签所在星系里找） */
 function tasteFilmsFor(id, limit = 4) {
   const pipe = id.indexOf("|");
@@ -1474,19 +1409,6 @@ function bindEvents() {
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   qs("#btnFeedRefresh").addEventListener("click", () => refreshFeed(true));
-
-  // 「口味」标签入口：动态插到刷片工具条里，避免改结构
-  const toolbar = qs("#btnFeedRefresh")?.parentElement;
-  if (toolbar && !qs("#btnTasteTags")) {
-    const btn = document.createElement("button");
-    btn.id = "btnTasteTags";
-    btn.type = "button";
-    btn.className = qs("#btnFeedRefresh")?.className || "btn btn--ghost btn--small";
-    btn.textContent = "口味";
-    btn.style.marginRight = "8px";
-    toolbar.insertBefore(btn, qs("#btnFeedRefresh"));
-    btn.addEventListener("click", openTagPicker);
-  }
 
   for (const seg of qsa("#feedKind .kind-opt")) {
     seg.addEventListener("click", () => {

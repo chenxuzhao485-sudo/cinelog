@@ -74,6 +74,8 @@ export function normalizeItem(raw, type) {
     votes: Number(raw.vote_count) || 0,
     popularity: Number(raw.popularity) || 0,
     genreIds: Array.isArray(raw.genre_ids) ? raw.genre_ids.slice() : (raw.genres || []).map((g) => g.id),
+    lang: raw.original_language || "",
+    countries: Array.isArray(raw.origin_country) ? raw.origin_country.slice() : [],
     mediaLabel: isTv ? "剧集" : "电影",
   };
 }

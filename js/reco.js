@@ -8,6 +8,8 @@
  *   - 热度是负向的（越大众越扣分），但保留一点点质量分防止全是烂片
  */
 
+import { isAnimeEntry } from "./kind.js";
+
 export const FEATURE_WEIGHT = {
   genres: 1.0,
   keywords: 0.5,
@@ -70,7 +72,7 @@ export function buildTaste(entries, { kind = "all" } = {}) {
     // 按刷片范围过滤：电影只看电影样本，剧集只看剧集，动漫只看动画
     if (kind === "movie" && entry.type !== "movie") continue;
     if (kind === "tv" && entry.type !== "tv") continue;
-    if (kind === "anime" && !(f.genres || []).includes(16)) continue;
+    if (kind === "anime" && !isAnimeEntry(entry)) continue;
 
     // 跳过的不进正向画像，进负向画像
     if (entry.status === "skipped") {

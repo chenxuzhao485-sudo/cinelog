@@ -78,7 +78,7 @@ export { isAnimeEntry, galaxyOf };
 /** 影谱的星系范围：全部 / 电影 / 剧集 / 动漫（动画分类 id 16） */
 function matchTasteFilter(entry, kind) {
   if (!kind || kind === "all") return true;
-  if (kind === "anime") return ((entry?.features?.genres || []).map(Number)).includes(16);
+  if (kind === "anime") return isAnimeEntry(entry);
   return entry?.type === kind;
 }
 

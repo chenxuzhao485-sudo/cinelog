@@ -19,7 +19,7 @@ import {
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
-import { galaxyOf } from "./kind.js";
+import { galaxyOf, isAnimeEntry } from "./kind.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
@@ -516,7 +516,7 @@ function pruneGenres() {
 async function buildTagPool(s) {
   const tagIds = [...s.tags];
   const isAnime = s.type === "anime";
-  const types = s.type === "multi" || isAnime ? ["movie", "tv"] : [s.type];
+  const types = s.type === "multi" ? ["movie", "tv"] : isAnime ? ["tv"] : [s.type];
 
   const keywordIds = await resolveTagKeywords(tagIds, (path, params) => tmdb.get(path, params));
   const pool = [];
@@ -548,9 +548,9 @@ async function buildTagPool(s) {
   for (const { term } of terms.slice(0, 6)) {
     const found = await tmdb.search(term, { type: "multi", page: 1 }).catch(() => ({ items: [] }));
     for (const item of found.items || []) {
-      if (isAnime && !(item.genreIds || []).includes(16)) continue;
-      if (s.type === "movie" && (item.type !== "movie" || (item.genreIds || []).includes(16))) continue;
-      if (s.type === "tv" && (item.type !== "tv" || (item.genreIds || []).includes(16))) continue;
+      if (isAnime && !isAnimeEntry(item)) continue;
+      if (s.type === "movie" && item.type !== "movie") continue;
+      if (s.type === "tv" && (item.type !== "tv" || isAnimeEntry(item))) continue;
       pool.push(item);
     }
   }
@@ -622,7 +622,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       if (pruneGenres()) renderSearchFilters();
       const isAnime = s.type === "anime";
       const selected = currentGenreIds();
-      const types = s.type === "multi" || isAnime ? ["movie", "tv"] : [s.type];
+      const types = s.type === "multi" ? ["movie", "tv"] : isAnime ? ["tv"] : [s.type];
       // 细分标签 → TMDB 关键词 id（首次会查一次并缓存）
       let keywordIds = [];
       if (s.tags?.size) {
@@ -645,7 +645,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
               sort: s.sort,
               page: s.page,
               country: s.country,
-              lang: s.lang,
+              lang: isAnime ? "ja" : s.lang,
               keyword: keywordParam,
             })
             .catch((err) => {

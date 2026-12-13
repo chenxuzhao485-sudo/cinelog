@@ -25,6 +25,7 @@ import {
   topGenres,
 } from "./reco.js";
 import { featuresOf } from "./store.js";
+import { isAnimeEntry } from "./kind.js";
 import { noteSeen, seenCount } from "./impressions.js";
 
 const DETAIL_TTL = 60 * 60 * 1000;
@@ -318,9 +319,9 @@ export class FeedEngine {
         if (seenCount(item.key) >= 2) return false; // 刷过两次的别再占探索位
         if (kind === "movie" && item.type !== "movie") return false;
         if (kind === "tv" && item.type !== "tv") return false;
-        // 电影 / 剧集不收动画，动画统一归「动漫」，两者不重叠
-        if (kind === "movie" || kind === "tv") return !(item.genreIds || []).includes(16);
-        if (kind === "anime" && !(item.genreIds || []).includes(16)) return false;
+        // 电影 / 剧集里排除「日式动画」；非日式动画（小黄人、迪士尼）留在电影里
+        if (kind === "movie" || kind === "tv") return !isAnimeEntry(item);
+        if (kind === "anime" && !isAnimeEntry(item)) return false;
         return true;
       }),
     );
@@ -440,13 +441,13 @@ export class FeedEngine {
 
     const kind = this.kind || "all";
 
-    // 动漫：TMDB 没有「动漫」分类，直接用动画 genre 16 圈定（电影/剧集则排除 16，互不重叠）
+    // 动漫 = 日本动画剧集；动画电影一律归电影
     if (kind === "anime") {
-      const [tvAnime, mvAnime] = await Promise.all([
-        this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16] }), { items: [] }),
-        this.safe(() => this.tmdb.discover({ type: "movie", genreIds: [16] }), { items: [] }),
-      ]);
-      buckets.push(...tvAnime.items, ...mvAnime.items);
+      const tvAnime = await this.safe(
+        () => this.tmdb.discover({ type: "tv", genreIds: [16], lang: "ja" }),
+        { items: [] },
+      );
+      buckets.push(...tvAnime.items);
     }
 
     let list = dedupe(
@@ -469,9 +470,10 @@ export class FeedEngine {
     }
 
     const byKind = (arr) => {
-      if (kind === "movie") return arr.filter((x) => x.type === "movie" && !(x.genreIds || []).includes(16));
-      if (kind === "tv") return arr.filter((x) => x.type === "tv" && !(x.genreIds || []).includes(16));
-      if (kind === "anime") return arr.filter((x) => (x.genreIds || []).includes(16));
+      // 电影包含所有电影（动画电影也算），动漫只收番剧
+      if (kind === "movie") return arr.filter((x) => x.type === "movie");
+      if (kind === "tv") return arr.filter((x) => x.type === "tv" && !isAnimeEntry(x));
+      if (kind === "anime") return arr.filter(isAnimeEntry);
       return arr;
     };
 

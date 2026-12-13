@@ -1884,11 +1884,19 @@ function bindStore() {
   store.on(() => {
     if (app.view === "library") renderLibrary();
     if (app.view === "taste" && app.taste.graph) {
-      app.taste.graph.genreName = { ...app.genreName };
-      app.taste.graph.rebuild();
-      app.taste.graph.setBackground(posterPool());
-      app.taste.graph.draw();
-      paintTasteHint();
+      // 后台回填时 store 会连续变化几百次，逐次重建会把画布刷空——
+      // 合并成一次延迟重建
+      clearTimeout(app.taste.rebuildTimer);
+      app.taste.rebuildTimer = setTimeout(() => {
+        const graph = app.taste.graph;
+        if (!graph) return;
+        graph.genreName = { ...app.genreName };
+        graph.rebuild();
+        graph.setBackground(posterPool());
+        graph.draw();
+        paintTasteBrandChips();
+        paintTasteHint();
+      }, 700);
     }
     updateFeedHint();
     schedulePush();
@@ -1957,6 +1965,12 @@ function bindEvents() {
     const label = chip.dataset.brand;
     graph.brand = graph.brand === label ? "" : label;
     graph.rebuild();
+    // 这个系列暂时没有可显示的节点：别把整张图筛空
+    if (graph.brand && !(graph.nodes || []).length) {
+      graph.brand = "";
+      graph.rebuild();
+      toast("这个系列在片库里还没有足够数据");
+    }
     graph.draw();
     paintTasteBrandChips();
     paintTasteLegend();

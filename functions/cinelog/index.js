@@ -22,6 +22,13 @@ const https = require("node:https");
 const ENV_ID = process.env.TCB_ENV || process.env.SCF_NAMESPACE || "";
 const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
 
+/* 角色：admin 管理员 / member 正式用户（邀请码）/ guest 普通用户（数量受限） */
+const ADMIN_USERS = String(process.env.ADMIN_USERS || "zhao")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+const GUEST_LIMIT = Number(process.env.GUEST_LIMIT || 200);
+
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "content-type, authorization, x-cinelog-token",
@@ -190,7 +197,12 @@ function normalizeDb(raw) {
   for (const [name, rec] of Object.entries(accounts)) {
     const uid = normalizeUser(name);
     if (!uid || !rec || !rec.hash || !rec.salt) continue;
-    db.accounts[uid] = { salt: String(rec.salt), hash: String(rec.hash), c: Number(rec.c) || 0 };
+    db.accounts[uid] = {
+      salt: String(rec.salt),
+      hash: String(rec.hash),
+      c: Number(rec.c) || 0,
+      role: rec.role === "member" ? "member" : rec.role === "admin" ? "admin" : "guest",
+    };
   }
   const users = raw.users && typeof raw.users === "object" ? raw.users : {};
   for (const [name, slice] of Object.entries(users)) {
@@ -389,6 +401,29 @@ async function fetchTmdb(restPath, query) {
 }
 
 /** 单个转发（给仍需直接访问的场景） */
+/* 登录页背景用：只返回本周热门的海报路径，不需要登录。
+ * 只读、字段极少、服务端缓存 30 分钟，避免把 Key 暴露出去。 */
+let spotlightCache = { t: 0, items: [] };
+
+async function handleSpotlight() {
+  const now = Date.now();
+  if (spotlightCache.items.length && now - spotlightCache.t < 30 * 60 * 1000) {
+    return send(200, { ok: true, items: spotlightCache.items });
+  }
+  try {
+    const { status, body } = await fetchTmdb("/3/trending/all/week", { language: "zh-CN" });
+    if (status !== 200) return fail(502, "取热门海报失败");
+    const data = JSON.parse(body || "{}");
+    const items = (data.results || [])
+      .filter((r) => r && r.poster_path)
+      .slice(0, 30)
+      .map((r) => ({ title: r.title || r.name || "", poster: r.poster_path }));
+    spotlightCache = { t: now, items };
+    return send(200, { ok: true, items });
+  } catch (err) {
+    return fail(502, `取热门海报失败：${err.message}`);
+  }
+}
 async function proxyTmdb(restPath, query) {
   try {
     const { status, body } = await fetchTmdb(restPath, query);
@@ -581,6 +616,41 @@ function checkHashed(password, rec) {
   }
 }
 
+/** 角色：admin / member / guest（环境变量里的固定账号默认是正式用户） */
+function roleOfUser(uid, db) {
+  if (ADMIN_USERS.includes(uid)) return "admin";
+  const rec = db?.accounts?.[uid];
+  if (rec?.role === "admin" || rec?.role === "member") return rec.role;
+  if (loadAccounts()[uid]) return "member";
+  return "guest";
+}
+
+/** 当前收藏数量 + 配额（limit 为 0 表示不限） */
+function quotaOf(uid, db, role) {
+  const count = Object.keys(db?.users?.[uid]?.items || {}).length;
+  return { count, limit: role === "guest" ? GUEST_LIMIT : 0 };
+}
+
+/** 管理员：看有哪些人注册了、各自收了多少部 */
+async function handleUsers(token) {
+  const auth = verifyToken(token);
+  if (!auth.ok) return fail(401, "登录已过期，请重新登录");
+
+  const db = await readDb();
+  if (roleOfUser(auth.user, db) !== "admin") return fail(403, "只有管理员能看");
+
+  const users = Object.entries(db.accounts)
+    .map(([uid, rec]) => ({
+      user: uid,
+      role: roleOfUser(uid, db),
+      created: Number(rec.c) || 0,
+      count: Object.keys(db.users?.[uid]?.items || {}).length,
+    }))
+    .sort((a, b) => b.created - a.created);
+
+  return send(200, { ok: true, users, limit: GUEST_LIMIT });
+}
+
 async function handleLogin(body) {
   const uid = normalizeUser(body.user);
   const password = String(body.password || "");
@@ -606,7 +676,16 @@ async function handleLogin(body) {
   if (!passOk) return fail(401, "用户名或口令不对");
 
   const exp = Date.now() + TOKEN_TTL_MS;
-  return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid });
+  let role = "guest";
+  let quota = { count: 0, limit: GUEST_LIMIT };
+  try {
+    const db = await readDb();
+    role = roleOfUser(uid, db);
+    quota = quotaOf(uid, db, role);
+  } catch {
+    /* 读不到就按普通用户处理 */
+  }
+  return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, role, quota });
 }
 
 /** 自注册：邀请码可选（设了环境变量 INVITE_CODE 就必须带对） */
@@ -616,8 +695,11 @@ async function handleRegister(body) {
   if (!/^[a-z0-9_]{3,20}$/.test(uid)) return fail(400, "用户名用 3-20 位小写字母、数字或下划线");
   if (password.length < 6) return fail(400, "口令至少 6 位");
 
+  // 邀请码改成「可选」：不填也能注册，只是受 200 部限制；填对则成为正式用户
   const invite = String(process.env.INVITE_CODE || "").trim();
-  if (invite && String(body.invite || "").trim() !== invite) return fail(403, "邀请码不对");
+  const givenInvite = String(body.invite || "").trim();
+  if (givenInvite && invite && givenInvite !== invite) return fail(403, "邀请码不对");
+  const role = invite && givenInvite === invite ? "member" : "guest";
 
   if (loadAccounts()[uid]) return fail(409, "这个用户名已经有人用了");
 
@@ -632,7 +714,12 @@ async function handleRegister(body) {
   if (Object.keys(db.accounts).length >= 100) return fail(403, "人数已满，找站长开号");
 
   const salt = crypto.randomBytes(16).toString("hex");
-  db.accounts[uid] = { salt, hash: hashPassword(password, salt), c: Date.now() };
+  db.accounts[uid] = {
+    salt,
+    hash: hashPassword(password, salt),
+    c: Date.now(),
+    role: ADMIN_USERS.includes(uid) ? "admin" : role,
+  };
   db.updatedAt = Date.now();
   try {
     await writeDb(db);
@@ -641,7 +728,16 @@ async function handleRegister(body) {
   }
 
   const exp = Date.now() + TOKEN_TTL_MS;
-  return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, created: true });
+  let regRole = role;
+  let regQuota = { count: 0, limit: GUEST_LIMIT };
+  try {
+    const fresh = await readDb();
+    regRole = roleOfUser(uid, fresh);
+    regQuota = quotaOf(uid, fresh, regRole);
+  } catch {
+    /* ignore */
+  }
+  return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, created: true, role: regRole, quota: regQuota });
 }
 
 async function handlePull(token) {
@@ -657,6 +753,18 @@ async function handlePush(body, token) {
 
   const db = await readDb();
   const merged = mergeSlice(db.users[auth.user] || emptySlice(), body.state);
+
+  // 普通用户限制收藏数量；正式用户 / 管理员不限
+  const role = roleOfUser(auth.user, db);
+  const count = Object.keys(merged.items || {}).length;
+  if (role === "guest" && count > GUEST_LIMIT) {
+    const existing = Object.keys(db.users[auth.user]?.items || {}).length;
+    return fail(
+      403,
+      `普通用户最多收藏 ${GUEST_LIMIT} 部（现在 ${existing} 部）。填邀请码升级成正式用户后不限。`,
+    );
+  }
+
   db.users[auth.user] = merged;
   db.updatedAt = Date.now();
   try {
@@ -716,6 +824,10 @@ exports.main = async (event) => {
         return await handlePush(body, token);
       case "translate":
         return await handleTranslate(body, token);
+      case "users":
+        return await handleUsers(token);
+      case "spotlight":
+        return await handleSpotlight();
       case "tmdb": {
         const auth = verifyToken(token);
         if (!auth.ok) return fail(401, "登录已过期，请重新登录");

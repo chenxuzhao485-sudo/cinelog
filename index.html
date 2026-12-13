@@ -193,13 +193,141 @@
     color: #6c788c;
     padding: 0 2px;
   }
+</style><style>
+  /* ---------------- 登录页：环形海报 ---------------- */
+  .gate {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: #05060a;
+  }
+  .gate__ring {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    perspective: 1100px;
+    perspective-origin: 50% 45%;
+    transform: rotateX(-7deg);
+    transform-style: preserve-3d;
+  }
+  .gate__ring.ring--empty {
+    background:
+      radial-gradient(circle at 30% 30%, rgba(232, 71, 126, 0.25), transparent 45%),
+      radial-gradient(circle at 70% 70%, rgba(64, 122, 255, 0.22), transparent 45%);
+  }
+  .ring {
+    position: absolute;
+    width: 0;
+    height: 0;
+    transform-style: preserve-3d;
+    animation-name: ringSpin;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+  .ring__card {
+    position: absolute;
+    left: -66px;
+    top: -99px;
+    width: 132px;
+    height: 198px;
+    margin: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #11141c;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    opacity: 0.95;
+    backface-visibility: hidden;
+  }
+  .ring__card img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  @keyframes ringSpin {
+    from { transform: rotateY(0deg); }
+    to { transform: rotateY(360deg); }
+  }
+  .gate__veil {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      ellipse 62% 55% at 50% 46%,
+      rgba(5, 6, 10, 0.82) 0%,
+      rgba(5, 6, 10, 0.55) 45%,
+      rgba(5, 6, 10, 0.9) 100%
+    );
+    pointer-events: none;
+  }
+  .gate__hero {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    max-width: 520px;
+    padding: 36px 40px 32px;
+    border-radius: 22px;
+    background: rgba(6, 8, 14, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(14px) saturate(120%);
+  }
+  .gate__desc {
+    margin: 14px 0 26px;
+    color: #aab3c5;
+    font-size: 15px;
+    line-height: 1.75;
+  }
+  .gate__actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .gate__actions .btn {
+    min-width: 132px;
+    height: 44px;
+    font-size: 15px;
+  }
+  .gate__hint {
+    margin: 18px 0 0;
+    font-size: 12px;
+    color: #6c788c;
+  }
+  .gate__card {
+    position: relative;
+    z-index: 3;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ring { animation: none; }
+  }
 </style></head>
 <body>
 <a class="skip-link" href="#main">跳到主内容</a>
 
 <!-- ================= 登录门 ================= -->
 <div class="gate" id="gate" hidden>
-  <form class="gate__card" id="gateForm" autocomplete="on">
+  <div class="gate__ring" id="gateRing" aria-hidden="true"></div>
+  <div class="gate__veil" aria-hidden="true"></div>
+
+  <main class="gate__hero" id="gateHero">
+    <div class="gate__mark" aria-hidden="true"></div>
+    <h1 class="gate__title">影迹</h1>
+    <p class="gate__sub">下一部，不用找</p>
+    <p class="gate__desc">
+      像刷短视频一样挑片：左滑跳过、右滑想看。<br />
+      看过的越多，推荐越懂你。
+    </p>
+    <div class="gate__actions">
+      <button class="btn btn--primary" id="gateLoginBtn" type="button">立即登录</button>
+      <button class="btn" id="gateRegisterBtn" type="button">注册</button>
+    </div>
+    <p class="gate__hint">私人小站，账号也可找站长开通</p>
+  </main>
+
+  <form class="gate__card" id="gateForm" autocomplete="on" hidden>
     <div class="gate__mark" aria-hidden="true"></div>
     <h1 class="gate__title">影迹</h1>
     <p class="gate__sub">下一部，不用找</p>

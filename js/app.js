@@ -21,6 +21,7 @@ import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
 import { TasteGraph, galaxyOf } from "./taste-graph.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
+import { mountPosterRing } from "./gate.js";
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
@@ -1119,7 +1120,10 @@ function settingsHtml() {
   <div class="field">
     <label>登录状态</label>
     <div class="hint">${loggedIn ? `已登录：<b>${escapeHtmlText(api.getUser() || "")}</b>（退出后需要重新登录）` : "未登录"}</div>
+    <div class="hint" style="margin-top:6px">${roleLine()}</div>
   </div>
+
+  ${api.getRole() === "admin" ? '<div class="row"><button class="btn btn--small" id="btnUserList" type="button">看谁注册了</button></div>' : ""}
 
   <div class="row">
     <button class="btn btn--small" id="btnSyncNow" type="button">立即同步</button>
@@ -1146,6 +1150,46 @@ function settingsHtml() {
 </div>`;
 }
 
+/** 设置页里的一行：角色 + 配额 */
+/** 管理员：谁注册了、各自收了多少 */
+async function openUserList() {
+  openModal(`<div class="settings"><h2>注册用户</h2><p class="status">正在读取…</p></div>`);
+  let users = [];
+  try {
+    users = await api.listUsers();
+  } catch (err) {
+    openModal(`<div class="settings"><h2>注册用户</h2><p class="status status--err">${escapeHtmlText(err.message)}</p></div>`);
+    return;
+  }
+  const rows = users
+    .map(
+      (u) =>
+        `<tr><td>${escapeHtmlText(u.user)}</td><td>${u.role === "admin" ? "管理员" : u.role === "member" ? "正式" : "普通"}</td><td>${u.count}</td><td>${u.created ? new Date(u.created).toLocaleDateString("zh-CN") : "-"}</td></tr>`,
+    )
+    .join("");
+  openModal(`
+<div class="settings">
+  <h2>注册用户（${users.length}）</h2>
+  <div style="max-height:52vh;overflow:auto">
+    <table style="width:100%;border-collapse:collapse;font-size:14px">
+      <thead><tr style="text-align:left;color:#8b95a8"><th>用户名</th><th>角色</th><th>收藏</th><th>注册</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+  <div class="row" style="margin-top:16px">
+    <button class="btn btn--primary" data-close type="button">关闭</button>
+  </div>
+</div>`);
+}
+function roleLine() {
+  const role = api.getRole();
+  const q = api.getQuota() || { count: 0, limit: 0 };
+  if (role === "admin") return "角色：<b>管理员</b> · 不限数量";
+  if (role === "member") return "角色：<b>正式用户</b> · 不限数量";
+  const used = q.count || 0;
+  const limit = q.limit || 200;
+  return `角色：普通用户 · 已收藏 <b>${used}</b> / ${limit} 部（填邀请码可升级为正式用户）`;
+}
 function openSettings() {
   openModal(settingsHtml());
   wireSettings();
@@ -1280,6 +1324,9 @@ function wireGate() {
   const form = qs("#gateForm");
   if (!form) return;
 
+  // 背景：随机热门海报绕成环，缓慢旋转
+  mountPosterRing(qs("#gateRing"));
+
   const switchBtn = qs("#gateSwitch");
   const inviteInput = qs("#gateInvite");
   let mode = "login";
@@ -1299,6 +1346,19 @@ function wireGate() {
     const err = qs("#gateErr");
     if (err) err.textContent = "";
   };
+
+  // 落地页：中间介绍 + 底部「立即登录 / 注册」，点按钮才展开表单
+  const hero = qs("#gateHero");
+  const showForm = (next) => {
+    mode = next;
+    applyMode();
+    if (hero) hero.hidden = true;
+    form.hidden = false;
+    qs("#gateUser")?.focus();
+  };
+
+  qs("#gateLoginBtn")?.addEventListener("click", () => showForm("login"));
+  qs("#gateRegisterBtn")?.addEventListener("click", () => showForm("register"));
 
   switchBtn?.addEventListener("click", () => {
     mode = mode === "login" ? "register" : "login";
@@ -1325,8 +1385,13 @@ function wireGate() {
       } else {
         await api.login(user, password);
       }
-      store.load(api.getUser());
+      // 先把登录门收起来，再拉数据：即使拉取失败也不该卡在门外
       hideGate();
+      try {
+        store.load(api.getUser());
+      } catch {
+        /* 本地缓存坏了也不要挡路 */
+      }
       await startShared();
     } catch (e) {
       if (err) err.textContent = e.message || (mode === "register" ? "创建失败" : "登录失败");
@@ -1405,6 +1470,7 @@ function bindEvents() {
     });
   }
   qs("#btnSettings").addEventListener("click", () => openSettings());
+  qs("#btnUserList")?.addEventListener("click", openUserList);
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
 
   qs("#tasteFilter")?.addEventListener("click", (event) => {

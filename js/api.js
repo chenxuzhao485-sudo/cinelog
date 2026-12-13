@@ -109,11 +109,33 @@ async function call(payload, { retryAuth = true } = {}) {
 }
 
 /** 用户名 + 口令登录，成功后 token 自动保存 */
+let me = { role: "guest", quota: { count: 0, limit: 200 } };
+
+export function getRole() {
+  return me.role;
+}
+
+export function getQuota() {
+  return me.quota;
+}
+
+export function setMe(next) {
+  if (next && next.role) me.role = next.role;
+  if (next && next.quota) me.quota = next.quota;
+}
+
+/** 管理员：看有哪些人注册了 */
+export async function listUsers() {
+  const res = await call({ action: "users" });
+  return res.users || [];
+}
+
 export async function login(user, password) {
   const json = await call({ action: "login", user, password });
   if (json?.token) {
     setToken(json.token);
     setUser(json.user || user);
+    setMe(json);
   }
   return json;
 }
@@ -124,6 +146,7 @@ export async function register(user, password, invite = "") {
   if (json?.token) {
     setToken(json.token);
     setUser(json.user || user);
+    setMe(json);
   }
   return json;
 }
@@ -277,6 +300,17 @@ export async function tmdb(path, params = {}) {
   }
 }
 /** 批量转发：一次往返拿多个 TMDB 结果，顺序与入参一致 */
+/** 登录页背景：本周热门海报（免登录），失败就当没有 */
+export async function spotlight() {
+  try {
+    const res = await postJson({ action: "spotlight" }, { timeout: 12000 });
+    const json = await res.json().catch(() => null);
+    return json?.items || [];
+  } catch {
+    return [];
+  }
+}
+
 export async function tmdbBatch(requests) {
   const token = getToken();
   let res;

@@ -840,6 +840,18 @@ body.is-booting.no-session .topbar,
 body.is-booting.no-session #main,
 body.is-booting.no-session .footer { visibility: hidden; }
 
+/* 探索态右上角的关闭按钮 */
+.gate__close {
+  position: absolute; z-index: 8; top: 20px; right: 20px;
+  width: 40px; height: 40px; display: none; place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 50%;
+  background: rgba(20, 20, 24, 0.66); color: #f2f5fb; font-size: 15px; cursor: pointer;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  transition: background 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.gate__close:hover { background: rgba(40, 40, 46, 0.82); transform: scale(1.06); }
+.gate.is-explore .gate__close { display: grid; }
+
 /* 双击海报：只剩选中的那张，飞到左边，右侧展开登录 */
 .gate__feature {
   position: absolute; z-index: 6;

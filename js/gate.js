@@ -148,10 +148,13 @@ function wireExplore(host) {
     if (hit) enterExplore(gate, hit);
   });
 
+  // 右上角关闭
+  document.getElementById("gateClose")?.addEventListener("click", () => exitExplore());
+
   // 点空白处或按 Esc 退出
   gate.addEventListener("click", (event) => {
     if (!gate.classList.contains("is-explore")) return;
-    if (event.target.closest(".gate__card, .gate__feature, .gate__nav")) return;
+    if (event.target.closest(".gate__card, .gate__feature, .gate__nav, .gate__close")) return;
     exitExplore();
   });
   document.addEventListener("keydown", (event) => {

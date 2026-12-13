@@ -37,10 +37,10 @@ export const ANILIST_TAGS = {
 };
 
 const QUERY = `
-query ($tag: String, $page: Int, $perPage: Int) {
+query ($tag: String, $page: Int, $perPage: Int, $from: FuzzyDateInt, $to: FuzzyDateInt) {
   Page(page: $page, perPage: $perPage) {
     pageInfo { total currentPage lastPage hasNextPage }
-    media(type: ANIME, tag_in: [$tag], isAdult: false) {
+    media(type: ANIME, tag_in: [$tag], isAdult: false, startDate_greater: $from, startDate_lesser: $to) {
       id
       title { romaji english native }
       format
@@ -91,13 +91,22 @@ export function sortPool(items, sort = "popularity") {
 }
 
 /** 单页请求 */
-async function fetchPage(tag, page) {
+async function fetchPage(tag, page, from = null, to = null) {
   let res;
   try {
     res = await fetch(ENDPOINT, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ query: QUERY, variables: { tag, page, perPage: PER_PAGE } }),
+      body: JSON.stringify({
+      query: QUERY,
+      variables: {
+        tag,
+        page,
+        perPage: PER_PAGE,
+        ...(from ? { from } : {}),
+        ...(to ? { to } : {}),
+      },
+    }),
       signal: AbortSignal.timeout(15000),
     });
   } catch (err) {
@@ -128,14 +137,21 @@ export async function queryTag(tagId, page = 1, { sort = "popularity", poolPages
   if (!pool) {
     const collected = [];
     let total = 0;
-    for (let p = 1; p <= poolPages; p += 1) {
+
+    // AniList 的 tag_in 一旦和其他过滤条件（排序/年份）同用就会失效，
+    // 只能「只用标签」查询；而这种查询的翻页顺序不是按热度，不同页覆盖不同年代。
+    // 所以跨页取样：前几页偏老番，后面的页有新番。
+    const samplePages = [1, 4, 8, 12, 16, 20];
+
+    for (const p of samplePages) {
       const data = await fetchPage(tag, p);
-      for (const m of data.media || []) {
+      const media = data.media || [];
+      for (const m of media) {
         const item = normalize(m);
         if (item) collected.push(item);
       }
       total = Math.max(total, data.pageInfo?.total || 0);
-      if (!data.pageInfo?.hasNextPage) break;
+      if (!media.length) break;
     }
     const seen = new Set();
     const items = [];

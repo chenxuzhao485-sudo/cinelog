@@ -17,9 +17,20 @@ $repo = Split-Path -Parent $PSScriptRoot
 $versionFile = Join-Path $PSScriptRoot "site-version.txt"
 $envId = "inappropriate-wolf-d4cs8c95a6cf9"
 
+# 版本号格式：<大版本>.0.<补丁号>，大版本锁死在 3，只有补丁号自增
+$MAJOR = 3
+
 if (-not $Version) {
-  $current = if (Test-Path $versionFile) { [double](Get-Content $versionFile -Raw).Trim() } else { 1.0 }
-  $Version = ("{0:0.00}" -f ($current + 0.01))
+  $raw = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { "$MAJOR.0.0" }
+  $parts = $raw -split '\.'
+  # 兼容旧的 "3.24" 两段式
+  $patch = if ($parts.Count -ge 3) { [int]$parts[2] } elseif ($parts.Count -eq 2) { [int]$parts[1] } else { 0 }
+  $Version = "$MAJOR.0." + ($patch + 1)
+}
+
+$check = $Version -split '\.'
+if ([int]$check[0] -ne $MAJOR) {
+  throw "大版本锁死在 $MAJOR，收到：$Version（回滚旧版可传 3.24 这种两段式）"
 }
 
 $stage = Join-Path $env:TEMP "cinelog-release-$Version"

@@ -309,14 +309,21 @@ async function refreshFeed(initial = false, { force = false } = {}) {
   const track = qs("#feedTrack");
   const sentinel = qs("#feedSentinel");
 
+  if (!initial) {
+    sentinel.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>正在找下一批…</span>';
+  }
+
   if (initial) {
     engine.reset();
     app.feed.cards = [];
     app.feed.done.clear();
-    track.innerHTML = `<div class="feed-card" style="display:grid;place-items:center">
-      <div style="display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--muted)">
+    // 有缓存就先留着缓存卡片，别把它盖成一片空白
+    if (!track.querySelector(".feed-card")) {
+      track.innerHTML = `<div class="feed-loading">
         <span class="spinner"></span><span>正在按你的口味找片…</span>
-      </div></div>`;
+      </div>`;
+    }
+    sentinel.innerHTML = "";
   }
 
   try {
@@ -329,6 +336,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
 
     if (!cards.length) {
       app.feed.exhausted = true;
+      track.querySelector(".feed-loading")?.remove();
       if (!app.feed.cards.length) {
         showFeedEmpty(engine.lastError || "");
       } else {
@@ -338,6 +346,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       return;
     }
 
+    track.querySelector(".feed-loading")?.remove();
     track.insertAdjacentHTML(
       "beforeend",
       cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
@@ -354,12 +363,14 @@ async function refreshFeed(initial = false, { force = false } = {}) {
     saveFeedCache(cards);
     app.feed.exhausted = false;
     qs("#feedEmpty").hidden = true;
-    sentinel.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>正在找下一批…</span>';
+    sentinel.innerHTML = ""; // 空闲时不写"正在找下一批"，滑到底靠 observer 触发
     updateFeedHint();
   } catch (err) {
-    toast(err.message || "找片失败", "err");
+    track.querySelector(".feed-loading")?.remove();
     if (initial) track.innerHTML = "";
     app.feed.exhausted = true;
+    if (!app.feed.cards.length) showFeedEmpty(err.message || "找片失败");
+    toast(err.message || "找片失败", "err");
   } finally {
     app.feed.loading = false;
     sentinel.hidden = app.feed.exhausted;

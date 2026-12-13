@@ -203,6 +203,13 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 }
 #feedTrack { display: contents; }
 
+/* 首屏加载占位：整块居中，不要挤到右边去 */
+.feed-loading {
+  position: absolute; inset: 0; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  color: var(--muted); font-size: 13.5px;
+}
+
 .feed-card {
   position: relative; height: 100%; min-height: 440px;
   scroll-snap-align: start; scroll-snap-stop: always;

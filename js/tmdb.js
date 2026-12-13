@@ -9,6 +9,7 @@
 
 import { looksLikeBearer } from "./util.js";
 import { kindLabel } from "./kind.js";
+import { brandsOf, platformsOf } from "./brands.js";
 
 export const DEFAULT_BASE = "https://api.themoviedb.org/3";
 
@@ -154,6 +155,8 @@ export function normalizeDetails(raw, type) {
     similar: ((raw.similar && raw.similar.results) || []).map((r) => normalizeItem(r, type)).filter(Boolean),
   };
   details.mediaLabel = kindLabel(details);
+  details.brands = brandsOf(details).map((b) => b.label);
+  details.platforms = platformsOf(details).map((p) => p.label);
   return details;
 }
 

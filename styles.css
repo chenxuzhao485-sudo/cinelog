@@ -999,9 +999,19 @@ body.is-booting.no-session .footer { visibility: hidden; }
     pointer-events: none;
   }
   .taste-legend:empty { display: none; }
+  /* 系列筛选：挂在星系切换下面一行 */
+  .taste-brands {
+    position: absolute; top: 58px; left: 50%; transform: translateX(-50%);
+    z-index: 4; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center;
+    max-width: min(760px, 92vw);
+  }
+  .taste-brands .chip { font-size: 11.5px; padding: 4px 10px; }
+  .taste-brands .chip em { font-style: normal; opacity: 0.6; margin-left: 3px; }
+  .taste-brands .chip.is-on { background: rgba(255, 214, 10, 0.28); color: #ffe066; }
   @media (max-width: 640px) {
     .taste-filter { top: 10px; }
-    .taste-legend { top: 52px; left: 12px; font-size: 11px; }
+    .taste-brands { top: 46px; }
+    .taste-legend { top: 84px; left: 12px; font-size: 11px; }
   }
   /* 选中节点后的右侧详情面板 */  .taste-panel {
     position: absolute; top: 16px; right: 16px; width: 272px;

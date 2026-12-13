@@ -1284,6 +1284,32 @@ function tasteFilmsFor(id, limit = 4) {
 }
 
 /** 星系解锁状态：已解锁显示部数，未解锁显示进度 */
+/** 影谱顶部的系列筛选 chips：从片库已有条目里收集品牌 */
+function paintTasteBrandChips() {
+  const box = qs("#tasteBrands");
+  if (!box) return;
+  const counts = new Map();
+  for (const entry of store.all()) {
+    for (const brand of entry.features?.brands || []) {
+      counts.set(brand, (counts.get(brand) || 0) + 1);
+    }
+  }
+  const list = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  if (!list.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const active = app.taste.graph?.brand || "";
+  box.hidden = false;
+  box.innerHTML = list
+    .map(
+      ([label, n]) =>
+        `<button class="chip chip--brand${active === label ? " is-on" : ""}" type="button" data-brand="${escapeHtmlText(label)}" aria-pressed="${active === label}">${escapeHtmlText(label)} <em>${n}</em></button>`,
+    )
+    .join("");
+}
+
 function paintTasteLegend() {
   const box = qs("#tasteLegend");
   if (!box) return;
@@ -1373,6 +1399,7 @@ async function ensureTaste() {
     app.taste.graph.rebuild();
     app.taste.graph.setBackground(posterPool());
     app.taste.graph.start();
+    paintTasteBrandChips();
   } else {
     app.taste.genreName = { ...app.genreName };
     app.taste.graph.genreName = app.taste.genreName;
@@ -1898,6 +1925,20 @@ function bindEvents() {
     }
     renderTastePanel(id);
   });
+  // 影谱：系列筛选（MCU / DCU …）
+  qs("#tasteBrands")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-brand]");
+    if (!chip) return;
+    const graph = app.taste.graph;
+    if (!graph) return;
+    const label = chip.dataset.brand;
+    graph.brand = graph.brand === label ? "" : label;
+    graph.rebuild();
+    graph.draw();
+    paintTasteBrandChips();
+    paintTasteLegend();
+  });
+
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   const fab = qs("#btnFeedRefresh");

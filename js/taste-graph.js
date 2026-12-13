@@ -76,7 +76,8 @@ import { isAnimeEntry, galaxyOf } from "./kind.js";
 export { isAnimeEntry, galaxyOf };
 
 /** 影谱的星系范围：全部 / 电影 / 剧集 / 动漫（和片库、刷片共用同一套分类） */
-function matchTasteFilter(entry, kind) {
+function matchTasteFilter(entry, kind, brand) {
+  if (brand && !(entry?.features?.brands || []).includes(brand)) return false;
   if (!kind || kind === "all") return true;
   if (kind === "anime") return isAnimeEntry(entry);
   // 剧集必须排除动漫，否则两个星系的成员会完全一样
@@ -130,6 +131,7 @@ export class TasteGraph {
     this.store = store;
     this.genreName = genreName;
     this.filter = "all"; // all | movie | tv | anime
+    this.brand = ""; // 系列筛选：MCU / DCU …
 
     this.nodes = [];
     this.edges = [];
@@ -168,7 +170,7 @@ export class TasteGraph {
     // 1) 先给每部片分星系：动画优先，其余按 type
     const entries = this.store
       .tastingEntries()
-      .filter((e) => e.features && matchTasteFilter(e, this.filter));
+      .filter((e) => e.features && matchTasteFilter(e, this.filter, this.brand));
     const buckets = { movie: [], tv: [], anime: [] };
     for (const entry of entries) {
       buckets[galaxyOf(entry)].push(entry);

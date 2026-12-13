@@ -146,7 +146,7 @@ h1, h2, h3 {
   position: relative; z-index: 1; border: 0; background: none; color: var(--muted);
   font: inherit; font-size: 14.5px; font-weight: 500; padding: 8px 18px;
   border-radius: 999px; cursor: pointer; white-space: nowrap;
-  display: inline-flex; align-items: center; gap: 5px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   transition: color var(--t) var(--ease);
 }
 .tab__caret {

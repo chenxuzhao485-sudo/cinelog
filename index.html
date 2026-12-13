@@ -205,29 +205,13 @@
       <button class="btn btn--primary" type="submit">搜索</button>
     </form>
 
-    <div class="filters">
-      <div class="segmented" id="searchSeg">
-        <button class="seg" data-stype="multi" aria-pressed="true">全部</button>
-        <button class="seg" data-stype="movie" aria-pressed="false">电影</button>
-        <button class="seg" data-stype="tv" aria-pressed="false">剧集</button>
-      </div>
-      <div class="filter-group">
-        <span class="filter-label">年份</span>
-        <input class="input input--year" id="yearFrom" type="number" min="1900" max="2100" placeholder="起" aria-label="起始年份" />
-        <span class="dash">–</span>
-        <input class="input input--year" id="yearTo" type="number" min="1900" max="2100" placeholder="止" aria-label="结束年份" />
-      </div>
-      <div class="filter-group">
-        <select class="input" id="sortSelect" aria-label="排序">
-          <option value="popularity.desc">热度</option>
-          <option value="vote_average.desc">评分</option>
-          <option value="primary_release_date.desc">最新</option>
-        </select>
-      </div>
-      <button class="btn btn--ghost btn--small" id="btnResetFilters" type="button">重置</button>
+    <div class="segmented" id="searchSeg">
+      <button class="seg" data-stype="multi" aria-pressed="true">全部</button>
+      <button class="seg" data-stype="movie" aria-pressed="false">电影</button>
+      <button class="seg" data-stype="tv" aria-pressed="false">剧集</button>
     </div>
 
-    <div class="genre-chips" id="genreChips" aria-label="按分类筛选"></div>
+    <div class="filter-panel" id="searchFilters" aria-label="筛选"></div>
 
     <p class="status" id="searchStatus" role="status"></p>
     <div class="grid posters" id="searchGrid"></div>

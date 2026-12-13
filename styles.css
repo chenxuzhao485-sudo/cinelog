@@ -303,6 +303,22 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 
 .genre-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
 
+/* 搜索页筛选面板：一行一组，组内单选 */
+.filter-panel { margin: 16px 0 8px; border-top: 1px solid var(--line); }
+.filter-row { display: flex; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.filter-row__label { flex: 0 0 46px; padding-top: 4px; font-size: 12.5px; color: var(--muted-2); }
+.filter-row__opts { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
+.filter-opt {
+  padding: 4px 10px; border: 0; background: none; color: var(--muted);
+  font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer;
+  transition: color var(--t) var(--ease), background var(--t) var(--ease);
+}
+.filter-opt:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+.filter-opt[aria-pressed="true"] { color: var(--text); font-weight: 600; background: rgba(255, 255, 255, 0.12); }
+.filter-row--action { justify-content: flex-end; border-bottom: 0; padding-top: 6px; }
+.filter-reset { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; padding: 4px; }
+.filter-reset:hover { text-decoration: underline; }
+
 /* ---------- 网格 / 卡片 ---------- */
 .grid.posters {
   display: grid; gap: 20px 15px; margin-top: 18px;
@@ -545,6 +561,8 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   .feed-topbar { padding: 6px 14px; }
   .view-title { font-size: 24px; }
   .toasts { top: 104px; }
+  .filter-row__label { flex-basis: 40px; font-size: 12px; }
+  .filter-opt { font-size: 12.5px; padding: 4px 8px; }
 }
 
 /* ============================ 登录门 ============================ */

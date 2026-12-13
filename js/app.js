@@ -44,9 +44,10 @@ const app = {
     mode: "discover",
     q: "",
     type: "multi",
-    genres: new Set(),
-    yearFrom: "",
-    yearTo: "",
+    genre: "",
+    country: "",
+    lang: "",
+    year: "",
     sort: "popularity.desc",
     page: 1,
     totalPages: 0,
@@ -124,7 +125,7 @@ async function bootData() {
     app.genres = g;
     app.genreName = Object.fromEntries([...g.movie, ...g.tv].map((x) => [x.id, x.name]));
     fillGenreSelects();
-    renderGenreChips();
+    renderSearchFilters();
   } catch (err) {
     toast(err.message || "加载分类失败", "err");
   }
@@ -364,7 +365,7 @@ function toItem(entry) {
 /* ============================ 搜索 ============================ */
 
 function currentGenreIds() {
-  return [...app.search.genres];
+  return app.search.genre ? [Number(app.search.genre)] : [];
 }
 
 /* 电影和剧集的分类 id 是两套：电影「动作」=28，剧集「动作冒险」=10759。
@@ -376,17 +377,14 @@ function genreIdSet(type) {
 
 /** 切换类型后，丢掉这个类型里不存在的分类选择 */
 function pruneGenres() {
+  const id = Number(app.search.genre);
+  if (!id) return false;
   const valid = new Set();
-  if (app.search.type !== "tv") genreIdSet("movie").forEach((id) => valid.add(id));
-  if (app.search.type !== "movie") genreIdSet("tv").forEach((id) => valid.add(id));
-  let dropped = false;
-  for (const id of [...app.search.genres]) {
-    if (!valid.has(id)) {
-      app.search.genres.delete(id);
-      dropped = true;
-    }
-  }
-  return dropped;
+  if (app.search.type !== "tv") genreIdSet("movie").forEach((x) => valid.add(x));
+  if (app.search.type !== "movie") genreIdSet("tv").forEach((x) => valid.add(x));
+  if (valid.has(id)) return false;
+  app.search.genre = "";
+  return true;
 }
 
 async function runSearch({ reset = false, more = false } = {}) {
@@ -411,7 +409,7 @@ async function runSearch({ reset = false, more = false } = {}) {
     if (s.q.trim()) {
       res = await tmdb.search(s.q.trim(), { type: s.type === "multi" ? "multi" : s.type, page: s.page });
     } else {
-      if (pruneGenres()) renderGenreChips();
+      if (pruneGenres()) renderSearchFilters();
       const selected = currentGenreIds();
       const types = s.type === "multi" ? ["movie", "tv"] : [s.type];
       const failures = [];
@@ -424,10 +422,12 @@ async function runSearch({ reset = false, more = false } = {}) {
             .discover({
               type: t,
               genreIds: ids,
-              yearFrom: s.yearFrom,
-              yearTo: s.yearTo,
+              yearFrom: s.year,
+              yearTo: s.year,
               sort: s.sort,
               page: s.page,
+              country: s.country,
+              lang: s.lang,
             })
             .catch((err) => {
               failures.push(err);
@@ -1116,39 +1116,23 @@ function bindEvents() {
       for (const other of qsa("#searchSeg .seg")) other.setAttribute("aria-pressed", "false");
       seg.setAttribute("aria-pressed", "true");
       app.search.type = seg.dataset.stype;
+      pruneGenres();
+      renderSearchFilters();
       runSearch({ reset: true });
     });
   }
 
-  for (const el of ["#yearFrom", "#yearTo"]) {
-    qs(el).addEventListener("change", () => {
-      app.search.yearFrom = qs("#yearFrom").value;
-      app.search.yearTo = qs("#yearTo").value;
+  qs("#searchFilters").addEventListener("click", (event) => {
+    if (event.target.closest("#btnResetFilters")) {
+      app.search = { ...app.search, genre: "", country: "", lang: "", year: "", sort: "popularity.desc" };
+      renderSearchFilters();
       runSearch({ reset: true });
-    });
-  }
-
-  qs("#sortSelect").addEventListener("change", (e) => {
-    app.search.sort = e.target.value;
-    runSearch({ reset: true });
-  });
-
-  qs("#btnResetFilters").addEventListener("click", () => {
-    app.search = { ...app.search, genres: new Set(), yearFrom: "", yearTo: "", sort: "popularity.desc" };
-    qs("#yearFrom").value = "";
-    qs("#yearTo").value = "";
-    qs("#sortSelect").value = "popularity.desc";
-    renderGenreChips();
-    runSearch({ reset: true });
-  });
-
-  qs("#genreChips").addEventListener("click", (e) => {
-    const chip = e.target.closest("[data-genre]");
-    if (!chip) return;
-    const id = Number(chip.dataset.genre);
-    if (app.search.genres.has(id)) app.search.genres.delete(id);
-    else app.search.genres.add(id);
-    chip.setAttribute("aria-pressed", String(app.search.genres.has(id)));
+      return;
+    }
+    const opt = event.target.closest("[data-fkey]");
+    if (!opt) return;
+    app.search[opt.dataset.fkey] = opt.dataset.value;
+    renderSearchFilters();
     runSearch({ reset: true });
   });
 
@@ -1204,23 +1188,63 @@ function fillGenreSelects() {
   }
 }
 
-function renderGenreChips() {
-  const box = qs("#genreChips");
-  if (!box) return;
-  const pool =
-    app.search.type === "tv"
-      ? app.genres.tv
-      : app.search.type === "movie"
-        ? app.genres.movie
-        : [...app.genres.movie, ...app.genres.tv];
-  const map = new Map(pool.map((g) => [g.id, g.name]));
-  const list = [...map.entries()].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).slice(0, 18);
-  box.innerHTML = list
+/* 搜索页的筛选：一行一组，组内单选，跟片库网站的习惯一致 */
+const FILTER_REGIONS = [
+  ["", "全部"], ["CN", "大陆"], ["HK", "香港"], ["TW", "台湾"], ["US", "美国"],
+  ["JP", "日本"], ["KR", "韩国"], ["GB", "英国"], ["FR", "法国"], ["DE", "德国"],
+  ["IN", "印度"], ["TH", "泰国"], ["ES", "西班牙"], ["IT", "意大利"], ["CA", "加拿大"], ["AU", "澳大利亚"],
+];
+
+const FILTER_LANGS = [
+  ["", "全部"], ["zh", "中文"], ["en", "英语"], ["ja", "日语"], ["ko", "韩语"],
+  ["fr", "法语"], ["de", "德语"], ["es", "西班牙语"], ["it", "意大利语"], ["ru", "俄语"], ["th", "泰语"], ["hi", "印地语"],
+];
+
+const FILTER_SORTS = [["popularity.desc", "热度"], ["vote_average.desc", "评分"], ["primary_release_date.desc", "最新"]];
+
+function filterRow(label, key, options, active) {
+  const opts = options
     .map(
-      ([id, name]) =>
-        `<button class="chip" data-genre="${id}" aria-pressed="${app.search.genres.has(id)}">${escapeHtmlText(name)}</button>`,
+      ([value, text]) =>
+        `<button class="filter-opt" data-fkey="${key}" data-value="${escapeHtmlText(value)}" aria-pressed="${
+          String(active || "") === String(value) ? "true" : "false"
+        }">${escapeHtmlText(text)}</button>`,
     )
     .join("");
+  return `<div class="filter-row"><span class="filter-row__label">${label}</span><div class="filter-row__opts">${opts}</div></div>`;
+}
+
+function renderSearchFilters() {
+  const box = qs("#searchFilters");
+  if (!box) return;
+
+  const s = app.search;
+  const pool =
+    s.type === "tv"
+      ? app.genres.tv
+      : s.type === "movie"
+        ? app.genres.movie
+        : [...app.genres.movie, ...app.genres.tv];
+
+  const seen = new Set();
+  const genres = [["", "全部"]];
+  for (const g of pool) {
+    if (!g?.id || seen.has(g.id)) continue;
+    seen.add(g.id);
+    genres.push([String(g.id), g.name]);
+  }
+
+  const thisYear = new Date().getFullYear();
+  const years = [["", "全部"], ...Array.from({ length: 28 }, (_, i) => String(thisYear - i)).map((y) => [y, y])];
+
+  box.innerHTML = [
+    filterRow("类型", "genre", genres, s.genre),
+    filterRow("地区", "country", FILTER_REGIONS, s.country),
+    filterRow("语言", "lang", FILTER_LANGS, s.lang),
+    filterRow("年份", "year", years, s.year),
+    filterRow("排序", "sort", FILTER_SORTS, s.sort),
+    '<div class="filter-row filter-row--action"><button class="filter-reset" id="btnResetFilters" type="button">清空筛选</button></div>',
+  ].join("");
 }
 
 function escapeHtmlText(value) {

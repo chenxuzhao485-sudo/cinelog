@@ -36,8 +36,8 @@ Copy-Item (Join-Path $repo "js\*") (Join-Path $assetDir "js") -Force -Recurse
 $minOut = Join-Path $stage "_min"
 try {
   New-Item -ItemType Directory -Path $minOut -Force | Out-Null
-  $null = & npx --yes esbuild "$assetDir\js\*.js" --minify --format=esm --outdir=$minOut --log-level=error
-  $null = & npx --yes esbuild "$assetDir\styles.css" --minify --outfile="$minOut\styles.css" --log-level=error
+  $null = & npx --yes esbuild "$assetDir\js\*.js" --minify --format=esm --charset=utf8 --outdir=$minOut --log-level=error
+  $null = & npx --yes esbuild "$assetDir\styles.css" --minify --charset=utf8 --outfile="$minOut\styles.css" --log-level=error
   if (Test-Path (Join-Path $minOut "styles.css")) {
     Copy-Item (Join-Path $minOut "*.css") $assetDir -Force
     Copy-Item (Join-Path $minOut "*.js") (Join-Path $assetDir "js") -Force

@@ -1,4 +1,4 @@
-﻿# 发布静态站到腾讯云托管
+# 发布静态站到腾讯云托管
 #
 # 设计目标：
 #   1. 访问地址永远是 https://<域名>/ —— 版本号藏在资源路径里，地址栏不会变
@@ -30,6 +30,17 @@ $assetDir = Join-Path $stage "assets\$Version"
 New-Item -ItemType Directory -Path (Join-Path $assetDir "js") -Force | Out-Null
 Copy-Item (Join-Path $repo "styles.css") $assetDir -Force
 Copy-Item (Join-Path $repo "js\*") (Join-Path $assetDir "js") -Force -Recurse
+
+# 图标：版本无关，放固定路径 /assets/icon/
+$iconSrc = Join-Path $repo "assets\icon"
+if (Test-Path $iconSrc) {
+  $iconDest = Join-Path $stage "assets\icon"
+  New-Item -ItemType Directory -Path $iconDest -Force | Out-Null
+  foreach ($file in Get-ChildItem $iconSrc -File) {
+    # 直接写字节，避免从只读目录继承来的 ACL 让上传失败
+    [IO.File]::WriteAllBytes((Join-Path $iconDest $file.Name), [IO.File]::ReadAllBytes($file.FullName))
+  }
+}
 
 # ---- 2) 根 index.html：指向本次版本的资源 ----
 $html = [IO.File]::ReadAllText((Join-Path $repo "index.html"), [Text.Encoding]::UTF8)

@@ -150,6 +150,14 @@
     touch-action: none;
     z-index: 1;
   }
+  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: #fff;
+    padding: 2px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    object-fit: contain;
+  }
 </style><style>
   /* 搜索分页条 */
   .pager {
@@ -192,6 +200,14 @@
   .pager__gap {
     color: #6c788c;
     padding: 0 2px;
+  }
+  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: #fff;
+    padding: 2px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    object-fit: contain;
   }
 </style><style>
   /* ---------------- 登录页：环形海报 + 顶栏 ---------------- */
@@ -282,11 +298,13 @@
     letter-spacing: 0.02em;
   }
   .gate__brandmark {
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #ff7a9c, #e8477e 55%, #7b3dff);
-    box-shadow: 0 6px 18px rgba(232, 71, 126, 0.35);
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    object-fit: contain;
+    background: #fff;
+    padding: 2px;
+    box-sizing: border-box;
   }
   .gate__auth {
     display: flex;
@@ -385,7 +403,15 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .ring { animation: none; }
-  }</style><style>
+  }  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: #fff;
+    padding: 2px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    object-fit: contain;
+  }
+</style><style>
   /* 账号级别徽章（顶栏右侧） */
   .role-badge {
     display: inline-flex;
@@ -423,7 +449,17 @@
     background: rgba(70, 150, 255, 0.12);
   }
   .role-badge.is-member .role-badge__dot { background: #4ea7ff; }
-</style></head>
+  /* 主界面品牌标（图标） */
+  .brand__mark {
+    background: #fff;
+    padding: 2px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    object-fit: contain;
+  }
+</style>  <link rel="icon" type="image/png" href="/assets/icon/logo.png" />
+  <link rel="apple-touch-icon" href="/assets/icon/logo.png" />
+</head>
 <body>
 <a class="skip-link" href="#main">跳到主内容</a>
 
@@ -434,7 +470,7 @@
 
   <header class="gate__nav">
     <div class="gate__brand">
-      <span class="gate__brandmark" aria-hidden="true"></span>
+      <img class="gate__brandmark" src="/assets/icon/logo.png" alt="" aria-hidden="true" />
       <span class="gate__brandtext">影迹</span>
     </div>
 
@@ -502,7 +538,7 @@
 
   <div class="topbar__inner">
     <a class="brand" href="#/feed" aria-label="影迹 首页">
-      <span class="brand__mark" aria-hidden="true"></span>
+      <img class="brand__mark" src="/assets/icon/logo.png" alt="" aria-hidden="true" />
       <span class="brand__text">影迹</span>
     </a>
 

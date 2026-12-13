@@ -15,9 +15,14 @@ export const ANIME_GENRE = 16;
 export function isAnimeEntry(entry) {
   if (!entry) return false;
   if (entry.type === "movie") return false; // 动画电影也归电影
+
+  // 来自 AniList 的条目本身就是番剧库的数据，哪怕 features 是空的也按动漫算
+  if (String(entry.key || "").startsWith("anilist:")) return true;
+
   const f = entry.features || {};
-  const genres = (f.genres || entry.genreIds || []).map(Number);
-  return genres.includes(ANIME_GENRE);
+  // 空数组也是"有值"，这里要显式判长度，否则拿不到 genreIds 兜底
+  const source = f.genres && f.genres.length ? f.genres : entry.genreIds || [];
+  return source.map(Number).includes(ANIME_GENRE);
 }
 
 export function galaxyOf(entry) {

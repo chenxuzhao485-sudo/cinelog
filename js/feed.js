@@ -25,6 +25,7 @@ import {
   topGenres,
 } from "./reco.js";
 import { featuresOf } from "./store.js";
+import { noteSeen, seenCount } from "./impressions.js";
 
 const DETAIL_TTL = 60 * 60 * 1000;
 
@@ -150,18 +151,23 @@ export class FeedEngine {
       const names = buildNamesIndex(this.store.all(), genreName);
 
       // 主候选和探索候选并发拉，别串行等两次往返
-      const [candidates, exploreCards] = await Promise.all([
+      const [rawCandidates, exploreCards] = await Promise.all([
         this.collect(taste),
         this.buildExploreCards(taste, names, limit),
       ]);
+      // 刷到过 ≥3 次还没反应的先不推，防止同一批反复出现
+      const candidates = rawCandidates.filter((item) => seenCount(item.key) < 3);
       if (!candidates.length) return [];
 
       this.taste = taste;
       this.names = names;
 
-      // 粗筛：类型相似度 + 质量
+      // 粗筛：类型相似度 + 质量，刷到过但没动作的扣分
       const coarse = candidates
-        .map((item) => ({ item, ...lightScore(item, taste) }))
+        .map((item) => {
+          const base = lightScore(item, taste);
+          return { item, ...base, score: base.score - Math.min(0.25, seenCount(item.key) * 0.08) };
+        })
         .sort((a, b) => b.score - a.score)
         .slice(0, Math.max(12, limit * 2));
 
@@ -181,7 +187,10 @@ export class FeedEngine {
         }));
         const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.2 });
         const merged = interleave(quickPicked, explorePicked);
-        for (const card of merged) this.shown.add(card.item.key);
+        for (const card of merged) {
+          this.shown.add(card.item.key);
+          noteSeen(card.item.key);
+        }
         this.remember(merged);
         if (typeof window !== "undefined") {
           window.__feedBatch = merged.map((c) => ({
@@ -232,7 +241,10 @@ export class FeedEngine {
       const pool = this.demoteRecent(basePool).map((c) => ({ ...c, score: jitter(c.score ?? 0) }));
       const mainPicked = diverseSelect(pool, { limit: mainCount, penalty: 0.2 });
       const picked = interleave(mainPicked, explorePicked);
-      for (const card of picked) this.shown.add(card.item.key);
+      for (const card of picked) {
+        this.shown.add(card.item.key);
+        noteSeen(card.item.key);
+      }
       this.remember(picked);
       return picked;
     } finally {

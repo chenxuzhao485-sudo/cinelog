@@ -872,7 +872,12 @@ body.is-booting.no-session .footer { visibility: hidden; }
   border-radius: 16px; box-shadow: 0 34px 70px rgba(0, 0, 0, 0.65);
   outline: 1px solid rgba(255, 255, 255, 0.14); outline-offset: -1px;
 }
-.gate__feature-title { margin: 0; font-size: 15px; font-weight: 600; color: #f2f5fb; letter-spacing: 0.02em; }
+.gate__feature-title { margin: 0; font-size: 17px; font-weight: 700; color: #f2f5fb; letter-spacing: 0.01em; }
+.gate__feature-meta { margin: 0; font-size: 12.5px; color: #a9b2c4; letter-spacing: 0.04em; }
+.gate__feature-overview {
+  margin: 0; font-size: 12.5px; line-height: 1.7; color: #8e97a9; text-align: left;
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+}
 @keyframes featureIn {
   from { opacity: 0; transform: translate(calc(-50% - 200px), calc(-50% + 10px)); }
   to { opacity: 1; transform: translate(calc(-50% - 200px), -50%); }

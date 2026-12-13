@@ -427,7 +427,16 @@ async function handleSpotlight() {
     const items = (data.results || [])
       .filter((r) => r && r.poster_path)
       .slice(0, 30)
-      .map((r) => ({ title: r.title || r.name || "", poster: r.poster_path }));
+      .map((r) => ({
+        key: `${r.media_type === "tv" ? "tv" : "movie"}:${r.id}`,
+        type: r.media_type === "tv" ? "tv" : "movie",
+        title: r.title || r.name || "",
+        poster: r.poster_path,
+        year: Number(String(r.release_date || r.first_air_date || "").slice(0, 4)) || 0,
+        vote: Math.round((Number(r.vote_average) || 0) * 10) / 10,
+        overview: r.overview || "",
+        genreIds: Array.isArray(r.genre_ids) ? r.genre_ids.slice(0, 4) : [],
+      }));
     spotlightCache = { t: now, items };
     return send(200, { ok: true, items });
   } catch (err) {

@@ -8,6 +8,7 @@
 import { spotlight } from "./api.js";
 import { img } from "./tmdb.js";
 
+let spotlightItems = new Map();
 const RING_SIZE = 10; // 每圈海报数（32 张太吃性能）
 const RADIUS = 620; // 圆环半径（px）
 
@@ -19,7 +20,7 @@ function buildRing(list, { count, radius }) {
     .map((item, i) => {
       const angle = (360 / posters.length) * i;
       const src = img.poster(item.poster, "w185");
-      return `<figure class="ring__card" data-title="${String(item.title || "").replace(/"/g, "&quot;")}" style="transform: rotateY(${angle}deg) translateZ(${radius}px)">
+      return `<figure class="ring__card" data-key="${item.key || ""}" data-title="${String(item.title || "").replace(/"/g, "&quot;")}" style="transform: rotateY(${angle}deg) translateZ(${radius}px)">
         <img src="${src}" alt="" loading="eager" decoding="async" draggable="false" />
       </figure>`;
     })
@@ -104,6 +105,7 @@ export async function mountPosterRing(host) {
   }
 
   // 交叉取两张，让两圈内容不完全一样
+  spotlightItems = new Map(list.map((x) => [x.key, x]));
   const shuffled = list.slice().sort(() => Math.random() - 0.5);
   const ringA = shuffled.slice(0, RING_SIZE);
   const ringB = shuffled.slice(RING_SIZE).concat(shuffled.slice(0, RING_SIZE)).slice(0, RING_SIZE);
@@ -170,6 +172,23 @@ function enterExplore(gate, card) {
 
   featureImg.src = img.src;
   if (featureTitle) featureTitle.textContent = card.dataset.title || "";
+
+  // 选中这部片的简介 / 年份 / 评分
+  const info = spotlightItems.get(card.dataset.key) || {};
+  const metaEl = document.getElementById("gateFeatureMeta");
+  const overviewEl = document.getElementById("gateFeatureOverview");
+  if (metaEl) {
+    const bits = [
+      info.year ? String(info.year) : "",
+      info.type === "tv" ? "剧集" : "电影",
+      info.vote ? `★ ${Number(info.vote).toFixed(1)}` : "",
+    ].filter(Boolean);
+    metaEl.textContent = bits.join(" · ");
+  }
+  if (overviewEl) {
+    overviewEl.textContent = info.overview || "";
+    overviewEl.hidden = !info.overview;
+  }
 
   // 只留选中的这张：其它海报立刻消失
   const host = card.closest(".gate__ring");

@@ -11,7 +11,7 @@ import { img } from "./tmdb.js";
 const RING_SIZE = 16; // 每圈海报数
 const RADIUS = 620; // 圆环半径（px）
 
-function buildRing(list, { count, radius, duration, reverse = false }) {
+function buildRing(list, { count, radius }) {
   const posters = list.slice(0, count);
   if (!posters.length) return "";
 
@@ -25,7 +25,66 @@ function buildRing(list, { count, radius, duration, reverse = false }) {
     })
     .join("");
 
-  return `<div class="ring" style="animation-duration:${duration}s;${reverse ? "animation-direction:reverse;" : ""}">${cards}</div>`;
+  return `<div class="ring">${cards}</div>`;
+}
+
+/** 让海报表盘可以被拖动：惯性 + 松手继续自转 */
+function enableDrag(host, rings) {
+  let spinA = 0;
+  let spinB = 0;
+  let offset = 0;
+  let velocity = 0;
+  let dragging = false;
+  let lastX = 0;
+  let lastT = 0;
+  let last = performance.now();
+  const speedA = 360 / 72; // 度/秒
+  const speedB = -360 / 96;
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!dragging) {
+      spinA += speedA * dt;
+      spinB += speedB * dt;
+      offset += velocity * dt;
+      velocity *= Math.exp(-1.6 * dt);
+    }
+    if (rings[0]) rings[0].style.transform = `rotateY(${spinA + offset}deg)`;
+    if (rings[1]) rings[1].style.transform = `rotateY(${spinB + offset}deg)`;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  host.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    dragging = true;
+    velocity = 0;
+    lastX = event.clientX;
+    lastT = performance.now();
+    host.classList.add("is-dragging");
+    host.setPointerCapture?.(event.pointerId);
+  });
+
+  host.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    const dx = event.clientX - lastX;
+    const now = performance.now();
+    const dt = Math.max(1, now - lastT) / 1000;
+    lastX = event.clientX;
+    lastT = now;
+    offset += dx * 0.32;
+    velocity = (dx * 0.32) / dt;
+  });
+
+  function end(event) {
+    if (!dragging) return;
+    dragging = false;
+    host.classList.remove("is-dragging");
+    host.releasePointerCapture?.(event.pointerId);
+  }
+  host.addEventListener("pointerup", end);
+  host.addEventListener("pointercancel", end);
 }
 
 /** 渲染环形背景；没有海报时静默降级为纯色背景 */
@@ -45,6 +104,8 @@ export async function mountPosterRing(host) {
   const ringB = shuffled.slice(RING_SIZE).concat(shuffled.slice(0, RING_SIZE)).slice(0, RING_SIZE);
 
   host.innerHTML =
-    buildRing(ringA, { count: RING_SIZE, radius: RADIUS, duration: 72 }) +
-    buildRing(ringB, { count: RING_SIZE, radius: RADIUS * 0.72, duration: 96, reverse: true });
+    buildRing(ringA, { count: RING_SIZE, radius: RADIUS }) +
+    buildRing(ringB, { count: RING_SIZE, radius: RADIUS * 0.72 });
+
+  enableDrag(host, Array.from(host.querySelectorAll(".ring")));
 }

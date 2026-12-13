@@ -1046,7 +1046,10 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
     perspective-origin: 50% 48%;
     transform: rotateX(-6deg);
     transform-style: preserve-3d;
+    cursor: grab;
+    touch-action: none;
   }
+  .gate__ring.is-dragging { cursor: grabbing; }
   .gate__ring.ring--empty {
     background:
       radial-gradient(circle at 30% 30%, rgba(232, 71, 126, 0.25), transparent 45%),
@@ -1057,9 +1060,7 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
     width: 0;
     height: 0;
     transform-style: preserve-3d;
-    animation-name: ringSpin;
-    animation-timing-function: linear;
-    animation-iteration-count: infinite;
+    will-change: transform;
   }
   .ring__card {
     position: absolute;
@@ -1080,10 +1081,6 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
     height: 100%;
     object-fit: cover;
     display: block;
-  }
-  @keyframes ringSpin {
-    from { transform: rotateY(0deg); }
-    to { transform: rotateY(360deg); }
   }
   .gate__veil {
     position: absolute;
@@ -1155,13 +1152,13 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
     background: #fff;
   }
 
-  /* 中间：一句引导语 */
+  /* 引导语：挪到海报表盘上方 */
   .gate__hero {
     position: absolute;
     z-index: 3;
     left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+    top: clamp(88px, 15vh, 180px);
+    transform: translateX(-50%);
     text-align: center;
     pointer-events: none;
   }

@@ -1048,6 +1048,8 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
     transform-style: preserve-3d;
     cursor: grab;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
   }
   .gate__ring.is-dragging { cursor: grabbing; }
   .gate__ring.ring--empty {
@@ -1081,6 +1083,9 @@ body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
     height: 100%;
     object-fit: cover;
     display: block;
+    pointer-events: none;
+    -webkit-user-drag: none;
+    user-select: none;
   }
   .gate__veil {
     position: absolute;

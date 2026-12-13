@@ -20,7 +20,7 @@ function buildRing(list, { count, radius }) {
       const angle = (360 / posters.length) * i;
       const src = img.poster(item.poster, "w342");
       return `<figure class="ring__card" style="transform: rotateY(${angle}deg) translateZ(${radius}px)">
-        <img src="${src}" alt="" loading="eager" decoding="async" />
+        <img src="${src}" alt="" loading="eager" decoding="async" draggable="false" />
       </figure>`;
     })
     .join("");
@@ -55,6 +55,9 @@ function enableDrag(host, rings) {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  // 浏览器默认会把 <img> 当成可拖拽对象，抢走手势；统一拦掉
+  host.addEventListener("dragstart", (event) => event.preventDefault());
 
   host.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;

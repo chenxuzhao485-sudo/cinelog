@@ -75,6 +75,22 @@ export function privacyHtml() {
 
   <div class="divider"></div>
 
+  <h3>版权说明</h3>
+  <p class="hint" style="margin:0 0 8px">
+    本站只做**片单管理**，不提供、不存储、不传播任何影片或剧集本体（视频文件、磁力、播放源）。
+    所有影片的海报、简介、评分等元数据来自 TMDB 与 AniList 的公开接口，
+    <b>版权归各作品的权利人所有</b>，本站仅作展示与检索之用。
+  </p>
+  <p class="hint" style="margin:0 0 8px">
+    你标记的看片记录、评分、备注由你本人创建，版权归你；本站不以任何形式对外发行或售卖。
+    请勿将本站用于商业用途。若要观看正片，请通过正规渠道获取授权。
+  </p>
+  <p class="hint" style="margin:0">
+    本作品采用「署名-非商业性使用」方式提供：可自由使用与修改，但需保留出处，且不得商用。
+  </p>
+
+  <div class="divider"></div>
+
   <h3>数据来源与声明</h3>
   <p class="hint" style="margin:0">
     本产品使用 TMDB API，但未获得 TMDB 的认可或认证。<br />

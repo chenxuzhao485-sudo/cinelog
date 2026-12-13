@@ -1104,7 +1104,10 @@ function settingsHtml() {
   </div>
   <input id="importFile" type="file" accept="application/json,.json" hidden />
 
-  <p class="hint" style="margin-top:18px;text-align:center">影迹 v${window.__CINELOG_VERSION__ || "dev"}</p>
+  <p class="hint" style="margin-top:18px;text-align:center">
+    影迹 v${window.__CINELOG_VERSION__ || "dev"} · 数据来自 TMDB / AniList<br />
+    仅供个人使用，不提供任何片源；影片版权归各权利人所有
+  </p>
 </div>`;
 }
 

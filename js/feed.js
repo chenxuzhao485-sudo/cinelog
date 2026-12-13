@@ -28,6 +28,42 @@ import { featuresOf } from "./store.js";
 
 const DETAIL_TTL = 60 * 60 * 1000;
 
+/* 「最近刷到过的」要跨会话记住，否则每次刷新都从同一批高分开始，
+ * 用户会反复看到同样那几部。软降权（池子不够时仍然能用），3 天后失效。 */
+const RECENT_KEY = "cinelog.recentShown.v1";
+const RECENT_TTL = 3 * 24 * 60 * 60 * 1000;
+const RECENT_MAX = 400;
+
+function loadRecent(ns) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`${RECENT_KEY}:${ns}`) || "{}");
+    const now = Date.now();
+    const out = {};
+    for (const [k, t] of Object.entries(raw)) {
+      if (now - t < RECENT_TTL) out[k] = t;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveRecent(ns, map) {
+  try {
+    const entries = Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, RECENT_MAX);
+    localStorage.setItem(`${RECENT_KEY}:${ns}`, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    /* 存不下就算了 */
+  }
+}
+
+/** 给分数加一点抖动，避免每次都按完全相同的顺序 */
+function jitter(score) {
+  return score * (0.97 + Math.random() * 0.06);
+}
+
 export class FeedEngine {
   constructor({ tmdb, store }) {
     this.tmdb = tmdb;
@@ -44,6 +80,40 @@ export class FeedEngine {
 
   reset() {
     this.shown.clear();
+  }
+
+  /** 最近刷到过的（跨会话），用来避免每次进站都看到同样几部 */
+  recentNs() {
+    return this.store?.user || "local";
+  }
+
+  /** 记住这一批已经给用户看过了 */
+  remember(cards) {
+    const ns = this.recentNs();
+    const map = loadRecent(ns);
+    const now = Date.now();
+    for (const card of cards) {
+      const key = card?.item?.key;
+      if (key) map[key] = now;
+    }
+    saveRecent(ns, map);
+  }
+
+  /** 把最近出现过的排到后面（软降权：池子不够时仍然可用） */
+  demoteRecent(list) {
+    const map = loadRecent(this.recentNs());
+    const now = Date.now();
+    const fresh = [];
+    const old = [];
+    for (const x of list) {
+      const key = x?.item?.key || x?.key;
+      const t = map[key];
+      if (t && now - t < RECENT_TTL) old.push(x);
+      else fresh.push(x);
+    }
+    // 新的够一批就只用新的；不够时把旧的接在后面凑数
+    // 新鲜的多于两批时才把旧的彻底排到后面，避免池子太小刷不出片
+    return fresh.length >= 12 ? [...fresh, ...old] : list;
   }
 
   /** 设置口味标签（多选），下一批开始生效 */
@@ -104,10 +174,15 @@ export class FeedEngine {
 
       if (quick) {
         // 快速模式：只用类型特征打分，不拉详情（详情在后台补）
-        const fast = this.cardsFromCoarse(coarse, taste, names);
+        // 先降权「最近刷到过的」，再加一点抖动，避免每次进站都是同样几部
+        const fast = this.demoteRecent(this.cardsFromCoarse(coarse, taste, names)).map((c) => ({
+          ...c,
+          score: jitter(c.score ?? 0),
+        }));
         const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.35 });
         const merged = interleave(quickPicked, explorePicked);
         for (const card of merged) this.shown.add(card.item.key);
+        this.remember(merged);
         this.prefetchDetails(quickPicked.map((c) => ({ type: c.item.type, id: c.item.id })));
         return merged;
       }
@@ -146,10 +221,12 @@ export class FeedEngine {
         .filter(Boolean);
 
       // 详情全挂了也不能给用户一个空页面：退回按类型打分
-      const pool = refined.length ? refined : this.cardsFromCoarse(coarse, taste, names);
+      const basePool = refined.length ? refined : this.cardsFromCoarse(coarse, taste, names);
+      const pool = this.demoteRecent(basePool).map((c) => ({ ...c, score: jitter(c.score ?? 0) }));
       const mainPicked = diverseSelect(pool, { limit: mainCount, penalty: 0.35 });
       const picked = interleave(mainPicked, explorePicked);
       for (const card of picked) this.shown.add(card.item.key);
+      this.remember(picked);
       return picked;
     } finally {
       this.busy = false;

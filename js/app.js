@@ -1042,6 +1042,11 @@ function bindEvents() {
     if (event.key === "Escape" && isModalOpen()) closeModal();
   });
 
+  // 导航滑块要跟着字号/宽度变化重新对齐
+  window.addEventListener("resize", syncTabThumb);
+  window.addEventListener("load", syncTabThumb);
+  document.fonts?.ready?.then(syncTabThumb).catch(() => {});
+
   // 全局：卡片 / 详情的点击代理
   document.addEventListener("click", (event) => {
     const feedBtn = event.target.closest(".feed-card [data-act], .feed-card[data-act]");

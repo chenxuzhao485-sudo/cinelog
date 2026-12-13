@@ -39,6 +39,14 @@ function matchTasteFilter(entry, kind) {
   return entry?.type === kind;
 }
 
+/** 三个星系；攒够 MIN_GALAXY 部才会独立成团 */
+const GALAXIES = [
+  { key: "movie", label: "电影" },
+  { key: "tv", label: "剧集" },
+  { key: "anime", label: "动漫" },
+];
+const MIN_GALAXY = 10;
+
 /* 球体配色：从本色推出一组由亮到暗的色阶，做出体积感 */
 const SPHERE_TONES = new Map();
 
@@ -112,12 +120,47 @@ export class TasteGraph {
     const nodes = new Map();
     const edges = new Map();
 
-    const bump = (kind, label, weight) => {
+    // 1) 先给每部片分星系：动画优先，其余按 type
+    const entries = this.store
+      .tastingEntries()
+      .filter((e) => e.features && matchTasteFilter(e, this.filter));
+    const buckets = { movie: [], tv: [], anime: [] };
+    for (const entry of entries) {
+      const genres = (entry.features.genres || []).map(Number);
+      const key = genres.includes(16) ? "anime" : entry.type === "tv" ? "tv" : "movie";
+      buckets[key].push(entry);
+    }
+
+    // 2) 攒够数量才解锁成独立星系
+    const active = GALAXIES.filter((g) => buckets[g.key].length >= MIN_GALAXY);
+    const visible = new Set(active.map((g) => g.key));
+    this.galaxies = active.map((g) => ({ ...g, count: buckets[g.key].length }));
+    this.locked = GALAXIES.filter((g) => !visible.has(g.key)).map((g) => ({
+      key: g.key,
+      label: g.label,
+      have: buckets[g.key].length,
+      need: MIN_GALAXY,
+    }));
+
+    // 3) 星系中心在环上排开
+    const centers = {};
+    const radius = 340;
+    active.forEach((g, i) => {
+      const angle = (Math.PI * 2 * i) / Math.max(1, active.length) - Math.PI / 2;
+      centers[g.key] = {
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius * 0.32,
+        z: Math.sin(angle) * radius,
+      };
+    });
+    this.centers = centers;
+
+    const bump = (cluster, kind, label, weight) => {
       if (!label) return null;
-      const id = `${kind}:${label}`;
+      const id = `${cluster}|${kind}:${label}`;
       let node = nodes.get(id);
       if (!node) {
-        node = { id, kind, label, weight: 0, count: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+        node = { id, cluster, kind, label, weight: 0, count: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
         nodes.set(id, node);
       }
       node.weight += weight;
@@ -125,26 +168,27 @@ export class TasteGraph {
       return id;
     };
 
-    for (const entry of this.store.tastingEntries().filter((e) => matchTasteFilter(e, this.filter))) {
-      const f = entry.features;
-      if (!f) continue;
-      const w = entry.status === "watched" ? (entry.rating > 0 ? 0.5 + entry.rating / 10 : 1) : 0.5;
+    for (const g of active) {
+      for (const entry of buckets[g.key]) {
+        const f = entry.features;
+        const w = entry.status === "watched" ? (entry.rating > 0 ? 0.5 + entry.rating / 10 : 1) : 0.5;
 
-      const ids = [];
-      for (const gid of f.genres || []) {
-        const name = this.genreName[gid] ?? this.genreName[String(gid)];
-        if (name) ids.push(bump("genre", name, w));
-      }
-      for (const country of f.countries || []) ids.push(bump("country", country, w));
-      if (f.decade) ids.push(bump("decade", f.decade, w));
+        const ids = [];
+        for (const gid of f.genres || []) {
+          const name = this.genreName[gid] ?? this.genreName[String(gid)];
+          if (name) ids.push(bump(g.key, "genre", name, w));
+        }
+        for (const country of f.countries || []) ids.push(bump(g.key, "country", country, w));
+        if (f.decade) ids.push(bump(g.key, "decade", f.decade, w));
 
-      const clean = ids.filter(Boolean);
-      for (let i = 0; i < clean.length; i += 1) {
-        for (let j = i + 1; j < clean.length; j += 1) {
-          const key = clean[i] < clean[j] ? `${clean[i]}|${clean[j]}` : `${clean[j]}|${clean[i]}`;
-          const edge = edges.get(key) || { source: clean[i], target: clean[j], weight: 0 };
-          edge.weight += w;
-          edges.set(key, edge);
+        const clean = ids.filter(Boolean);
+        for (let i = 0; i < clean.length; i += 1) {
+          for (let j = i + 1; j < clean.length; j += 1) {
+            const key = clean[i] < clean[j] ? `${clean[i]}|${clean[j]}` : `${clean[j]}|${clean[i]}`;
+            const edge = edges.get(key) || { source: clean[i], target: clean[j], weight: 0 };
+            edge.weight += w;
+            edges.set(key, edge);
+          }
         }
       }
     }
@@ -152,19 +196,17 @@ export class TasteGraph {
     const list = [...nodes.values()]
       .filter((n) => n.count > 0)
       .sort((a, b) => b.weight - a.weight)
-      .slice(0, 60); // 太多会糊成一团
+      .slice(0, 90);
 
     const keep = new Set(list.map((n) => n.id));
     this.edges = [...edges.values()].filter((e) => keep.has(e.source) && keep.has(e.target));
 
-    // 球面撒点，避免初始重叠
-    list.forEach((node, i) => {
-      const phi = Math.acos(1 - (2 * (i + 0.5)) / list.length);
-      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
-      const r = 150 + Math.random() * 70;
-      node.x = Math.cos(theta) * Math.sin(phi) * r;
-      node.y = Math.cos(phi) * r;
-      node.z = Math.sin(theta) * Math.sin(phi) * r;
+    // 4) 初始位置落在各自星系中心附近
+    list.forEach((node) => {
+      const c = centers[node.cluster] || { x: 0, y: 0, z: 0 };
+      node.x = c.x + (Math.random() - 0.5) * 130;
+      node.y = c.y + (Math.random() - 0.5) * 130;
+      node.z = c.z + (Math.random() - 0.5) * 130;
     });
 
     this.nodes = list;
@@ -253,11 +295,15 @@ export class TasteGraph {
         b.vz -= fz;
       }
 
-      // 向心力 + 阻尼
+      // 各自星系的向心力 + 阻尼
       for (const node of nodes) {
-        node.vx += -node.x * 0.0016 * alpha;
-        node.vy += -node.y * 0.0016 * alpha;
-        node.vz += -node.z * 0.0016 * alpha;
+        const c = this.centers && this.centers[node.cluster];
+        const cx = c ? c.x : 0;
+        const cy = c ? c.y : 0;
+        const cz = c ? c.z : 0;
+        node.vx += (cx - node.x) * 0.0022 * alpha;
+        node.vy += (cy - node.y) * 0.0022 * alpha;
+        node.vz += (cz - node.z) * 0.0022 * alpha;
         node.x += node.vx * 0.5;
         node.y += node.vy * 0.5;
         node.z += node.vz * 0.5;

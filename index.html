@@ -62,8 +62,16 @@
     position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
     z-index: 4;
   }
+  .taste-legend {
+    position: absolute; left: 18px; top: 18px; z-index: 4;
+    font-size: 12px; color: var(--muted-2); letter-spacing: 0.02em;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+  }
+  .taste-legend:empty { display: none; }
   @media (max-width: 640px) {
     .taste-filter { top: 10px; }
+    .taste-legend { top: 52px; left: 12px; font-size: 11px; }
   }
   /* 选中节点后的右侧详情面板 */  .taste-panel {
     position: absolute; top: 16px; right: 16px; width: 272px;
@@ -364,6 +372,7 @@
       <button class="seg" data-taste-kind="tv" aria-pressed="false" type="button">剧集</button>
       <button class="seg" data-taste-kind="anime" aria-pressed="false" type="button">动漫</button>
     </div>
+    <div class="taste-legend" id="tasteLegend"></div>
     <aside class="taste-panel" id="tastePanel" hidden aria-live="polite">
       <button class="taste-panel__close" id="tastePanelClose" type="button" aria-label="关闭">✕</button>
       <div class="taste-panel__body" id="tastePanelBody"></div>

@@ -222,7 +222,10 @@ function setView(name) {
   if (kindMenu) setFeedMenu(name === "feed" && feedMenuOpen);
 
   if (name === "library") renderLibrary();
-  if (name === "taste") ensureTaste();
+  if (name === "taste") {
+    ensureTaste();
+    requestAnimationFrame(paintTasteLegend);
+  }
   if (name === "search" && !app.search.items.length) runSearch({ reset: true });
   if (name === "feed" && !app.feed.cards.length) refreshFeed(true);
   location.hash = `#/${name}`;
@@ -930,9 +933,10 @@ function openTagPicker() {
 }
 /** 某个标签下、你库里评分最高的几部片 */
 function tasteFilmsFor(id, limit = 4) {
-  const sep = id.indexOf(":");
-  const kind = id.slice(0, sep);
-  const label = id.slice(sep + 1);
+  const raw = id.includes("|") ? id.slice(id.indexOf("|") + 1) : id;
+  const sep = raw.indexOf(":");
+  const kind = raw.slice(0, sep);
+  const label = raw.slice(sep + 1);
   const gid =
     kind === "genre" ? Object.keys(app.genreName).find((k) => app.genreName[k] === label) : null;
 
@@ -948,6 +952,17 @@ function tasteFilmsFor(id, limit = 4) {
   return list
     .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
     .slice(0, limit);
+}
+
+/** 星系解锁状态：已解锁显示部数，未解锁显示进度 */
+function paintTasteLegend() {
+  const box = qs("#tasteLegend");
+  if (!box) return;
+  const graph = app.taste.graph;
+  if (!graph) return;
+  const open = (graph.galaxies || []).map((g) => `${g.label} ${g.count}`);
+  const locked = (graph.locked || []).map((g) => `${g.label} ${g.have}/${g.need}`);
+  box.textContent = [...open, ...locked].join(" · ");
 }
 
 /** 右侧详情面板 */
@@ -1424,6 +1439,7 @@ function bindEvents() {
       graph.rebuild();
       graph.draw();
     }
+    paintTasteLegend();
     renderTastePanel(null);
   });
 

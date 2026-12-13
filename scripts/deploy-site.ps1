@@ -65,3 +65,5 @@ if ($existing -ne $Version) { Set-Content -Path $versionFile -Value $Version -En
 Write-Host "已发布 v$Version"
 Write-Host "  固定地址：https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/"
 Write-Host "  本次资源：/assets/$Version/"
+Write-Host ""
+Write-Host "别忘了在 CHANGELOG.md 顶部补一条 v$Version" -ForegroundColor Yellow

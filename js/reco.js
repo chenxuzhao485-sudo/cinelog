@@ -22,6 +22,17 @@ export const BLEND = {
   niche: 0.05,
 };
 
+/* 探索机制：一直按相似度推会越推越窄（回音室）。
+ * 每批留一部分名额给"和你平时不一样"的片子：
+ *   - 候选来自你几乎没看过的类型
+ *   - 打分不再看相似度，而是看「新鲜度 + 质量 + 小众」
+ */
+export const EXPLORE = {
+  ratio: 1 / 3, // 一批里约三分之一是探索位
+  blend: { quality: 0.45, novelty: 0.35, niche: 0.2 },
+  maxBatchVotes: 8000, // 探索位也别推超级爆款
+};
+
 /** 单条记录的权重：高评分更重，收藏加成，想看只算半个信号 */
 export function entryWeight(entry) {
   const rating = Number(entry?.rating) || 0;
@@ -196,6 +207,55 @@ export function explain(features, taste, names = {}, limit = 3) {
   return out.slice(0, limit);
 }
 
+/** 各类型在口味画像里的占比（0~1） */
+export function genreCoverage(taste) {
+  const out = new Map();
+  let total = 0;
+  for (const w of (taste?.genres || new Map()).values()) total += w;
+  if (!total) return out;
+  for (const [id, w] of taste.genres) out.set(String(id), w / total);
+  return out;
+}
+
+/** 挑出「最陌生」的几个类型：覆盖度越低越优先，同档里随机，避免每次都同一个 */
+export function pickExploreGenres(taste, allGenres, { count = 2, exclude = [], rng = Math.random } = {}) {
+  const coverage = genreCoverage(taste);
+  const blocked = new Set((exclude || []).map(String));
+  const pool = (allGenres || [])
+    .filter((g) => g && g.id && !blocked.has(String(g.id)))
+    .map((g) => ({ id: Number(g.id), name: g.name, coverage: coverage.get(String(g.id)) || 0 }));
+  if (!pool.length) return [];
+
+  const coldest = Math.min(...pool.map((g) => g.coverage));
+  const firstBucket = pool.filter((g) => g.coverage <= coldest + 1e-9).sort(() => rng() - 0.5);
+  const rest = pool.filter((g) => g.coverage > coldest + 1e-9).sort((a, b) => a.coverage - b.coverage);
+
+  const picked = [];
+  for (const g of [...firstBucket, ...rest]) {
+    if (picked.length >= count) break;
+    if (picked.some((x) => x.id === g.id)) continue;
+    picked.push(g);
+  }
+  return picked;
+}
+
+/** 探索位打分：新鲜度（1 - 相似度）为主，再叠质量和口碑 */
+export function exploreScore(item, taste, tasteVec = tasteVector(taste)) {
+  const v = new Map();
+  for (const id of item?.genreIds || []) add(v, `g:${id}`, FEATURE_WEIGHT.genres);
+  const similarity = cosine(v, tasteVec);
+  const novelty = 1 - similarity;
+  const raw =
+    EXPLORE.blend.quality * qualityOf(item) +
+    EXPLORE.blend.novelty * novelty +
+    EXPLORE.blend.niche * nicheOf(item);
+  return {
+    score: Math.round(raw * 10000) / 10000,
+    similarity: Math.round(similarity * 1000) / 1000,
+    novelty: Math.round(novelty * 1000) / 1000,
+    niche: Math.round(nicheOf(item) * 1000) / 1000,
+  };
+}
 /** 贪心多样化：同类型重复扣分，让一批推荐别全是同一个味道 */
 export function diverseSelect(scored, { limit = 8, penalty = 0.25 } = {}) {
   const pool = scored.slice().sort((a, b) => b.score - a.score);

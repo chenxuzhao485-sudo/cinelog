@@ -8,9 +8,12 @@ import {
   diverseSelect,
   entryWeight,
   explain,
+  exploreScore,
   fullScore,
+  genreCoverage,
   lightScore,
   nicheOf,
+  pickExploreGenres,
   topGenres,
   vectorOf,
 } from "../js/reco.js";
@@ -148,3 +151,45 @@ test("BLEND 权重和为 1", () => {
 
 console.log(`\n${passed} 通过, ${failed} 失败`);
 if (failed) process.exitCode = 1;
+
+/* ---------------- 探索机制 ---------------- */
+
+test("genreCoverage 归一化到 1", () => {
+  const taste = buildTaste([
+    { status: "watched", rating: 9, features: { genres: [28, 12] } },
+    { status: "watched", rating: 8, features: { genres: [28] } },
+  ]);
+  const cov = genreCoverage(taste);
+  const total = [...cov.values()].reduce((s, x) => s + x, 0);
+  assert.ok(Math.abs(total - 1) < 1e-9, `总和应为 1，实际 ${total}`);
+  assert.ok((cov.get("28") || 0) > (cov.get("12") || 0), "出现多的类型占比更高");
+});
+
+test("pickExploreGenres 优先挑没看过的类型", () => {
+  const taste = buildTaste([{ status: "watched", rating: 9, features: { genres: [28] } }]);
+  const all = [
+    { id: 28, name: "动作" },
+    { id: 18, name: "剧情" },
+    { id: 10749, name: "爱情" },
+  ];
+  const picked = pickExploreGenres(taste, all, { count: 2, rng: () => 0.5 });
+  assert.equal(picked.length, 2);
+  assert.ok(!picked.some((g) => g.id === 28), "不该推已经看过的类型");
+});
+
+test("pickExploreGenres 会避开 exclude 里的类型", () => {
+  const taste = buildTaste([{ status: "watched", rating: 8, features: { genres: [28] } }]);
+  const all = [{ id: 18, name: "剧情" }, { id: 10749, name: "爱情" }, { id: 35, name: "喜剧" }];
+  const picked = pickExploreGenres(taste, all, { count: 2, exclude: [18] });
+  assert.ok(!picked.some((g) => g.id === 18), "被排除的类型不应出现");
+});
+
+test("exploreScore 对陌生类型的分数更高", () => {
+  const taste = buildTaste([
+    { status: "watched", rating: 9, features: { genres: [28, 12], keywords: [], people: [], director: [] } },
+  ]);
+  const same = exploreScore({ genreIds: [28], vote: 7.5, votes: 500 }, taste);
+  const fresh = exploreScore({ genreIds: [10749], vote: 7.5, votes: 500 }, taste);
+  assert.ok(fresh.novelty > same.novelty, "陌生类型的新鲜度更高");
+  assert.ok(fresh.score > same.score, "同质量下陌生类型的探索分更高");
+});

@@ -12,7 +12,18 @@
  *   - 只对粗筛后的前 N 个拉详情，够一批用就行
  */
 
-import { buildTaste, dedupe, diverseSelect, explain, fullScore, lightScore, topGenres } from "./reco.js";
+import {
+  EXPLORE,
+  buildTaste,
+  dedupe,
+  diverseSelect,
+  explain,
+  exploreScore,
+  fullScore,
+  lightScore,
+  pickExploreGenres,
+  topGenres,
+} from "./reco.js";
 import { featuresOf } from "./store.js";
 
 const DETAIL_TTL = 60 * 60 * 1000;
@@ -23,6 +34,8 @@ export class FeedEngine {
     this.store = store;
     this.shown = new Set();
     this.detailsCache = new Map(); // key -> {t, details}
+    this.exploredGenres = new Set(); // 最近探索过的类型，避免连着推同一个
+    this.allGenres = []; // 全量类型表，供探索选型
     this.busy = false;
   }
 
@@ -42,7 +55,11 @@ export class FeedEngine {
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
       const names = buildNamesIndex(this.store.all(), genreName);
 
-      const candidates = await this.collect(taste);
+      // 主候选和探索候选并发拉，别串行等两次往返
+      const [candidates, exploreCards] = await Promise.all([
+        this.collect(taste),
+        this.buildExploreCards(taste, names, limit),
+      ]);
       if (!candidates.length) return [];
 
       this.taste = taste;
@@ -53,6 +70,13 @@ export class FeedEngine {
         .map((item) => ({ item, ...lightScore(item, taste) }))
         .sort((a, b) => b.score - a.score)
         .slice(0, Math.max(12, limit * 2));
+
+      // 探索位：挑几个你几乎没看过的类型，和主推荐抢名额
+      const exploreCount = exploreCards.length
+        ? Math.min(exploreCards.length, Math.max(1, Math.round(limit * EXPLORE.ratio)))
+        : 0;
+      const mainCount = Math.max(1, limit - exploreCount);
+      const explorePicked = exploreCards.slice(0, exploreCount).map((c) => ({ ...c, explore: true }));
 
       if (quick) {
         // 快速模式：只用类型特征打分，不拉详情（详情在后台补）
@@ -69,10 +93,11 @@ export class FeedEngine {
             similarity: scored.similarity,
           };
         });
-        const quickPicked = diverseSelect(fast, { limit });
-        for (const card of quickPicked) this.shown.add(card.item.key);
+        const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.35 });
+        const merged = interleave(quickPicked, explorePicked);
+        for (const card of merged) this.shown.add(card.item.key);
         this.prefetchDetails(quickPicked.map((c) => ({ type: c.item.type, id: c.item.id })));
-        return quickPicked;
+        return merged;
       }
 
       // 精算：一次批量把详情全拿回来（原来逐个请求，十几个往返）
@@ -108,7 +133,8 @@ export class FeedEngine {
         })
         .filter(Boolean);
 
-      const picked = diverseSelect(refined, { limit });
+      const mainPicked = diverseSelect(refined, { limit: mainCount, penalty: 0.35 });
+      const picked = interleave(mainPicked, explorePicked);
       for (const card of picked) this.shown.add(card.item.key);
       return picked;
     } finally {
@@ -125,6 +151,86 @@ export class FeedEngine {
     fetched.forEach((details, i) => {
       if (details) this.detailsCache.set(`${missing[i].type}:${missing[i].id}`, { t: now, details });
     });
+  }
+
+  /** 探索位：挑几个你几乎没看过的类型，按质量+新鲜度挑片 */
+  async buildExploreCards(taste, names, limit) {
+    if (!taste?.samples) return [];
+    if (!this.allGenres.length) {
+      const g = await this.safe(() => this.tmdb.genres(), null);
+      if (g) this.allGenres = [...(g.movie || []), ...(g.tv || [])];
+    }
+    if (!this.allGenres.length) return [];
+
+    const genres = pickExploreGenres(taste, this.allGenres, {
+      count: Math.max(2, Math.ceil(limit / 3)),
+      exclude: [...this.exploredGenres],
+    });
+    if (!genres.length) return [];
+
+    const exclude = new Set(this.shown);
+    for (const entry of this.store.all()) exclude.add(entry.key);
+
+    const discovered = await this.safe(
+      () =>
+        this.tmdb.discoverBatch(
+          genres.flatMap((g) => [
+            { type: "movie", genreIds: [g.id], sort: "vote_average.desc", maxVotes: EXPLORE.maxBatchVotes },
+            { type: "tv", genreIds: [g.id], sort: "vote_average.desc", maxVotes: EXPLORE.maxBatchVotes },
+          ]),
+        ),
+      [],
+    );
+
+    const pool = dedupe(
+      discovered.filter((item) => {
+        if (!item || !item.key) return false;
+        if (exclude.has(item.key)) return false;
+        if ((item.votes || 0) < 50) return false;
+        if ((item.vote || 0) < 6.3) return false; // 探索位也别推烂片
+        return true;
+      }),
+    );
+
+    for (const g of genres) this.exploredGenres.add(String(g.id));
+    if (this.exploredGenres.size > 12) {
+      const first = this.exploredGenres.values().next().value;
+      this.exploredGenres.delete(first);
+    }
+
+    const ranked = pool
+      .map((item) => {
+        const features = featuresOf({ genreIds: item.genreIds || [] });
+        const scored = exploreScore(item, taste);
+        const genreName = genres.find((g) => (item.genreIds || []).includes(g.id))?.name;
+        return {
+          item: { ...item, features },
+          details: null,
+          features,
+          score: scored.score,
+          similarity: scored.similarity,
+          novelty: scored.novelty,
+          reasons: [genreName ? `全新口味 · ${genreName}` : "全新口味"],
+          exploreGenre: genreName || "",
+        };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    // 每个新类型最多出一张，保证一批里的"新鲜感"是分散的
+    const picked = [];
+    const usedGenres = new Set();
+    for (const card of ranked) {
+      if (picked.length >= limit) break;
+      const g = card.exploreGenre;
+      if (g && usedGenres.has(g)) continue;
+      if (g) usedGenres.add(g);
+      picked.push(card);
+    }
+    for (const card of ranked) {
+      if (picked.length >= limit) break;
+      if (!picked.includes(card)) picked.push(card);
+    }
+    return picked;
   }
 
   async detailsOf(type, id) {
@@ -192,6 +298,18 @@ export class FeedEngine {
       return fallback;
     }
   }
+}
+
+/** 把探索卡均匀插进主推荐里，别一股脑堆在最后 */
+function interleave(main, explore) {
+  if (!explore.length) return main;
+  const out = main.slice();
+  const step = Math.max(1, Math.round(out.length / (explore.length + 1)) || 1);
+  explore.forEach((card, i) => {
+    const pos = Math.min(out.length, (i + 1) * step);
+    out.splice(pos, 0, card);
+  });
+  return out;
 }
 
 /** 从看过的片子里挑种子：评分高的更容易被选中 */

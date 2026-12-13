@@ -6,7 +6,7 @@
 
 - 在线体验：**https://inappropriate-wolf-d4cs8c95a6cf9-1558973188.tcloudbaseapp.com/**
 - 代码仓库：[GitHub](https://github.com/chenxuzhao485-sudo/cinelog) · [Gitee](https://gitee.com/Sagiri12138/cinelog)
-- [更新日志](./CHANGELOG.md) · [安全与隐私](./SECURITY.md) · [Bug 审计](./docs/BUG-AUDIT.md)
+- [更新日志](./CHANGELOG.md) · [安全与隐私](./SECURITY.md) · [开源协议 MIT](./LICENSE) · [Bug 审计](./docs/BUG-AUDIT.md)
 
 > 打开后可以直接注册：登录门点「没有账号？创建一个」，填用户名（拼音小写）+ 口令 + 邀请码。
 > 每人一份独立片库，互相看不见；换设备登录同一个账号就能接着刷。
@@ -210,6 +210,49 @@ cinelog/
 - 番剧标签依赖 TMDB 的 keyword，覆盖不全；动漫细分标签走 AniList，两边不完全对得上。
 - 没有离线缓存，断网只有片库能看。
 - 星系的布局参数是按经验调的，人多了可能挤，需要再调。
+
+## 版权
+
+- 本项目代码以 **MIT 协议**开源，© 2026 Zhao Chenxu，全文见 [LICENSE](./LICENSE)
+- 电影元数据来自 TMDB；**本产品使用 TMDB API，但未获 TMDB 认可或认证**
+  （This product uses the TMDB API but is not endorsed or certified by TMDB）
+- 动漫标签数据来自 AniList
+- 海报、剧照、片名的版权归各影片权利方所有：本项目只做展示，不存储原图、不二次分发。
+  权利方如认为存在不当使用，联系仓库所有者即可删除
+
+## 安全
+
+- **密钥不落地前端**：TMDB Key、GitHub Gist token、翻译密钥全部只存在云函数环境变量里，
+  页面代码里搜不到任何一个
+- **口令**：自注册账号用 `scrypt` + 随机盐哈希后存储；预置账号（`ACCOUNTS`）是明文，
+  仅站长可控，不要和其他网站共用同一口令
+- **会话**：登录换取 30 天有效的 HMAC 签名 token，退出登录即从 `localStorage` 清除
+- **传输**：全站 HTTPS；云函数出口对 TMDB 走 TLS
+- **已知风险**（不藏着）：
+  - 站长有云端数据权限，能看到所有人的片库 —— 这是「朋友共享服务器」的前提
+  - 没有二次验证、没有找回密码，忘了只能找站长删号重注册
+  - 多人几乎同时写入时，极小概率互相覆盖（详见 [Bug 审计](./docs/BUG-AUDIT.md)）
+- **报告漏洞**：请私下联系仓库所有者，不要开公开 issue。完整条款见 [SECURITY.md](./SECURITY.md)
+
+## 隐私
+
+只收集让功能能跑起来的最小集合：
+
+| 存什么 | 存在哪 | 用途 |
+|---|---|---|
+| 用户名、口令哈希 | 云函数环境变量 / 私有 Gist | 登录 |
+| 片库（片名、评分、标记、追剧进度、你自己写的备注） | 私有 Gist，按用户名分区 | 跨设备同步 |
+| 推荐特征（类型 / 演员 / 导演 / 关键词 / 年代 / 国家） | 同上，跟随片库条目 | 算推荐 |
+| 登录 token、接口缓存 | 你浏览器的 `localStorage` | 免重复登录、加速 |
+
+**不收集**：真实身份、手机号、邮箱、设备指纹、IP 日志、第三方统计脚本、广告 SDK。
+
+**第三方请求**只在必要时发出，且不带你的身份：TMDB（影片编号）、AniList（动漫标签）、
+GitHub（存片库）、腾讯云（托管与翻译）。
+
+**你的权利**：设置里可以导出完整 JSON、退出登录清除本机数据；要彻底删除云端数据，
+找站长处理（删除后只留一个不含影片信息的时间戳）。完整说明见应用内右上角「🔒 隐私说明」
+和 [SECURITY.md](./SECURITY.md)。
 
 ## 署名
 

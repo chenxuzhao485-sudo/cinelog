@@ -342,12 +342,34 @@ export class Tmdb {
     const load = (extra) =>
       this.get(`/${type}/${id}`, { append_to_response: extra }, { ttl: 60 * 60 * 1000, force: true });
 
+    const withTrailer = async (details) => {
+      if (details.trailer) return details;
+      // append_to_response 的 videos 会按界面语言过滤：中文条目常常一条预告都没有，
+      // 这时单独请求一次，明确要英文/中文的预告片
+      try {
+        const data = await this.get(
+          `/${type}/${id}/videos`,
+          { include_video_language: "zh,zh-CN,en,null" },
+          { ttl: 60 * 60 * 1000 },
+        );
+        const list = (data?.results || []).filter((v) => v && v.site === "YouTube" && v.key);
+        const hit =
+          list.find((v) => v.type === "Trailer" && v.official) ||
+          list.find((v) => v.type === "Trailer") ||
+          list.find((v) => v.type === "Teaser");
+        if (hit) details.trailer = { key: hit.key, name: hit.name || "预告片" };
+      } catch {
+        /* 拿不到就算了，不影响详情 */
+      }
+      return details;
+    };
+
     try {
-      return normalizeDetails(await load(append), type);
+      return await withTrailer(normalizeDetails(await load(append), type));
     } catch (err) {
       // 附加参数被拒时，退化成只取基础信息，至少让详情页和推荐还能用
       if (err.status === 400 || err.status === 422) {
-        return normalizeDetails(await load("credits,keywords"), type);
+        return await withTrailer(normalizeDetails(await load("credits,keywords"), type));
       }
       throw err;
     }

@@ -615,8 +615,15 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   background: rgba(20, 20, 22, 0.75); color: #fff; font-size: 13px;
   backdrop-filter: blur(12px);
 }
-.trailer-layer__foot { margin: 0; text-align: center; font-size: 12.5px; color: var(--muted); }
-.trailer-layer__foot a { color: var(--accent); }
+/* 先让用户选：B 站跳转 or YouTube 内嵌 */
+.trailer-layer__card {
+  width: min(420px, 100%); margin: 0 auto; padding: 26px 24px 22px;
+  background: rgba(22, 22, 25, 0.96); border: 1px solid var(--line);
+  border-radius: 18px; text-align: center; box-shadow: var(--shadow-pop);
+}
+.trailer-layer__title { margin: 0 0 8px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.trailer-layer__hint { margin: 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.trailer-layer__actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 
 /* ---------- 弹窗 ---------- */
 /* 共享元素转场：海报从卡片位置飞到弹窗里 */

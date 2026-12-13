@@ -757,30 +757,45 @@ function escCloseTrailer(event) {
 function openTrailer(key, details) {
   closeTrailer();
   const title = details?.title || details?.original || "";
-  const bili = encodeURIComponent(`${title} 预告片`);
+  const biliUrl = `https://www.bilibili.com/search?keyword=${encodeURIComponent(`${title} 预告片`)}`;
+
   const layer = document.createElement("div");
   layer.className = "trailer-layer";
   layer.innerHTML = `
     <div class="trailer-layer__scrim" data-trailer-close="1"></div>
     <div class="trailer-layer__inner">
-      <div class="trailer-layer__box">
-        <button class="trailer-layer__close" type="button" data-trailer-close="1" aria-label="关闭">✕</button>
-        <iframe
-          src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?autoplay=1&rel=0"
-          title="预告片"
-          allow="autoplay; encrypted-media; picture-in-picture"
-          allowfullscreen
-        ></iframe>
+      <button class="trailer-layer__close" type="button" data-trailer-close="1" aria-label="关闭">✕</button>
+      <div class="trailer-layer__card">
+        <p class="trailer-layer__title">${title ? escapeHtmlText(title) : "预告片"}</p>
+        <p class="trailer-layer__hint">TMDB 的预告片都托管在 YouTube，国内直连打不开。</p>
+        <div class="trailer-layer__actions">
+          <a class="btn btn--primary" href="${biliUrl}" target="_blank" rel="noopener">去 B 站看</a>
+          <button class="btn btn--ghost" type="button" data-trailer-youtube="${escapeHtmlText(key)}">用 YouTube 播放</button>
+        </div>
       </div>
-      <p class="trailer-layer__foot">
-        打不开？<a href="https://www.bilibili.com/search?keyword=${bili}" target="_blank" rel="noopener">去 B 站搜</a>
-        <span>·</span>
-        <a href="https://www.youtube.com/watch?v=${encodeURIComponent(key)}" target="_blank" rel="noopener">YouTube</a>
-      </p>
     </div>`;
+
   document.body.appendChild(layer);
+
   layer.addEventListener("click", (event) => {
-    if (event.target.closest("[data-trailer-close]")) closeTrailer();
+    if (event.target.closest("[data-trailer-close]")) {
+      closeTrailer();
+      return;
+    }
+    const yt = event.target.closest("[data-trailer-youtube]");
+    if (yt) {
+      const inner = layer.querySelector(".trailer-layer__inner");
+      inner.innerHTML = `
+        <div class="trailer-layer__box">
+          <button class="trailer-layer__close" type="button" data-trailer-close="1" aria-label="关闭">✕</button>
+          <iframe
+            src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt.dataset.trailerYoutube)}?autoplay=1&rel=0"
+            title="预告片"
+            allow="autoplay; encrypted-media; picture-in-picture"
+            allowfullscreen
+          ></iframe>
+        </div>`;
+    }
   });
   document.addEventListener("keydown", escCloseTrailer);
 }

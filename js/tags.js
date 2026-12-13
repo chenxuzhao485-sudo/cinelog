@@ -9,8 +9,8 @@ const LS_KEY = "cinelog.tagKeywords.v3"; // v2：一个标签可能对应多个�
 
 /** 每个标签：label + 用来查 TMDB 关键词的英文候选 */
 export const TAGS = [
-  { id: "romcom", label: "恋爱喜剧", queries: ["romantic comedy", "romance", "love triangle"], when: ["anime", "tv", "movie"] },
-  { id: "youth", label: "青春", queries: ["coming of age", "high school", "school life", "teenager"], when: ["anime", "movie", "tv"] },
+  { id: "romcom", label: "恋爱喜剧", queries: ["romantic comedy", "romance", "love triangle"], search: ["恋爱", "romance"], when: ["anime", "tv", "movie"] },
+  { id: "youth", label: "青春", queries: ["coming of age", "high school", "school life", "teenager"], search: ["青春", "校园"], when: ["anime", "movie", "tv"] },
   {
     id: "harem",
     label: "后宫",

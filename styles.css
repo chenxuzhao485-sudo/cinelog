@@ -279,7 +279,12 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .rail-btn:hover svg { background: rgba(255, 255, 255, 0.16); }
 .rail-btn:active svg { transform: scale(0.92); }
 .rail-btn--watched svg { background: #fff; border-color: transparent; color: #000; stroke-width: 2.2; }
-.feed-card.is-done .rail-btn { opacity: 0.4; pointer-events: none; }
+
+/* 已标记：按钮变色而不是禁用，滚回来还能改 */
+.rail-btn--watched[aria-pressed="true"] svg { background: #30d158; color: #04200f; border-color: transparent; }
+.rail-btn--wish[aria-pressed="true"] svg { background: #ff9f0a; color: #241a00; border-color: transparent; }
+.rail-btn--skip[aria-pressed="true"] svg { background: rgba(255, 255, 255, 0.3); color: #fff; }
+.rail-btn[aria-pressed="true"] span { color: #fff; opacity: 1; }
 
 /* 滑动时的提示气泡 */
 .feed-card::after {

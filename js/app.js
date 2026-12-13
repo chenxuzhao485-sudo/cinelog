@@ -275,6 +275,10 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
     );
     app.feed.cards.push(...cards);
+    // 已经标记过的卡片，进来就显示对应颜色
+    for (const el of qsa(".feed-card", track)) {
+      paintCardState(el, store.get(el.dataset.key)?.status || "");
+    }
     localizeReasons(track);
     cards.forEach((c) => remember(c.item));
     app.feed.exhausted = false;
@@ -338,8 +342,18 @@ function observeSentinel() {
   app.feed.observer.observe(sentinel);
 }
 
+/** 把标记状态画到右侧操作栏上：选中项变色，但不锁死 */
+function paintCardState(el, status) {
+  if (!el) return;
+  const map = { watched: "watched", wish: "wish", skipped: "skip" };
+  el.dataset.state = status || "";
+  for (const btn of qsa(".rail-btn", el)) {
+    btn.setAttribute("aria-pressed", String(map[status] === btn.dataset.act));
+  }
+}
+
 function markCard(el, status) {
-  if (!el || el.dataset.done === "1") return;
+  if (!el) return;
   const key = el.dataset.key;
   const card = app.feed.cards.find((c) => c.item.key === key);
   const features = card?.features || (card?.details ? featuresOf(card.details) : null);
@@ -348,14 +362,14 @@ function markCard(el, status) {
     : { ...(card?.item || {}), key, features };
 
   const result = store.toggle(item, status);
-  el.dataset.done = "1";
-  el.classList.add("is-done");
-  el.style.opacity = "0.35";
-  for (const btn of qsa("button", el)) btn.disabled = true;
+  // 再点一次同一状态就是取消，所以状态以 store 为准
+  const entry = store.get(key);
+  paintCardState(el, entry?.status || "");
 
   // 刷片是连续动作，标记后不弹提示，免得挡住下一张
   updateFeedHint();
-  scrollNext(el);
+  // 取消标记时停在原地，别把刚改的这张划走
+  if (result) scrollNext(el);
 }
 
 /** 自己控时长的滚动：浏览器的 smooth 在整屏 snap 容器里会拖得很虚 */

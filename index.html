@@ -457,6 +457,13 @@
     border-radius: 6px;
     object-fit: contain;
   }
+  /* 图标本身就是白色图形 + 透明底，不要再垫白板（垫了就变成一块白方块） */
+  .brand__mark,
+  .gate__brandmark {
+    background: transparent !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
 </style>  <link rel="icon" type="image/png" href="/assets/icon/logo-v2.png" />
   <link rel="apple-touch-icon" href="/assets/icon/logo-v2.png" />
 </head>

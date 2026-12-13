@@ -255,12 +255,6 @@ export async function enrichWithTmdb(items, batch) {
 
   // 译名缓存：同一部片只查一次 TMDB，翻页/切换标签都不用重查
   const cache = readZhCache();
-  const apply = (item) => {
-    const hit = cache[item.key];
-    if (!hit) return item;
-    return { ...item, title: hit.t || item.title, zhTitle: hit.z || "", tmdbKey: hit.k || item.tmdbKey };
-  };
-
   const pending = items.filter((item) => !cache[item.key]);
   if (pending.length) {
     const requests = pending.map((item) => ({
@@ -300,9 +294,17 @@ export async function enrichWithTmdb(items, batch) {
   }
 
   return items.map((item) => {
-    const base = apply(item);
-    if (base === item) return item;
-    return { ...base, poster: base.poster || item.poster };
+    const hit = cache[item.key];
+    if (!hit) return item;
+    const nextKey = hit.k || item.key;
+    return {
+      ...item,
+      key: nextKey,
+      anilistKey: item.key,
+      tmdbKey: hit.k || item.tmdbKey,
+      title: hit.t || item.title,
+      zhTitle: hit.z || "",
+    };
   });
 }
 

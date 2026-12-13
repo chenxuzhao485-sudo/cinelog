@@ -74,7 +74,7 @@ const app = {
     totalPages: 0,
     items: [],
   },
-  library: { tab: "watched", type: "", genre: "", sort: "recent", q: "" },
+  library: { tab: "watched", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
   taste: { graph: null, genreName: {}, backfilling: false },
@@ -105,6 +105,7 @@ async function init() {
   const user = api.getUser();
   const token = api.getToken();
   store.load(user);
+  dedupeLibrary();
   setSyncState("none");
 
   if (!token || !user) {
@@ -482,6 +483,61 @@ function scrollNext(el) {
 
 /* ============================ 片库 ============================ */
 
+/** 同一条目可能既以 anilist: 又以 movie:/tv: 存过，合并成一条 */
+function dedupeLibrary() {
+  const byTitle = new Map();
+  let removed = 0;
+  for (const entry of store.all()) {
+    const title = String(entry.title || "").trim().toLowerCase();
+    if (!title) continue;
+    const sig = `${title}|${entry.year || 0}`;
+    const prev = byTitle.get(sig);
+    if (!prev) {
+      byTitle.set(sig, entry);
+      continue;
+    }
+    const prevAni = String(prev.key).startsWith("anilist:");
+    const curAni = String(entry.key).startsWith("anilist:");
+    if (prevAni && !curAni) {
+      // 保留 TMDB 那条，删掉 AniList 的
+      byTitle.set(sig, entry);
+      store.remove(prev.key);
+      removed += 1;
+    } else if (!prevAni && curAni) {
+      store.remove(entry.key);
+      removed += 1;
+    }
+  }
+  if (removed) {
+    store.save();
+    updateFeedHint();
+  }
+  return removed;
+}
+
+const LIB_PAGE_SIZE = 48;
+
+function pagerHtml(cur, total) {
+  const btn = (label, page, { active = false, disabled = false } = {}) =>
+    `<button class="pager__btn${active ? " is-active" : ""}" data-page="${page}" type="button"${disabled ? " disabled" : ""}>${label}</button>`;
+
+  const span = 5;
+  let start = Math.max(1, cur - Math.floor(span / 2));
+  const end = Math.min(total, start + span - 1);
+  start = Math.max(1, end - span + 1);
+
+  const nums = [];
+  for (let p = start; p <= end; p += 1) nums.push(btn(String(p), p, { active: p === cur }));
+
+  return [
+    btn("首页", 1, { disabled: cur === 1 }),
+    btn("上一页", cur - 1, { disabled: cur === 1 }),
+    ...nums,
+    btn("下一页", cur + 1, { disabled: cur === total }),
+    btn("末页", total, { disabled: cur === total }),
+  ].join("");
+}
+
 function visibleLibraryEntries() {
   const { tab, type, genre, sort, q } = app.library;
   let list = store.all();
@@ -522,12 +578,31 @@ function renderLibrary() {
     return;
   }
   empty.hidden = true;
-  grid.innerHTML = list
+
+  // 筛选条件一变就回到第一页（用签名比较，省得每个 handler 都写一遍）
+  const sig = [app.library.tab, app.library.type, app.library.genre, app.library.sort, app.library.q].join("|");
+  if (sig !== app.library.sig) {
+    app.library.sig = sig;
+    app.library.page = 1;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(list.length / LIB_PAGE_SIZE));
+  const page = Math.min(Math.max(1, app.library.page || 1), totalPages);
+  app.library.page = page;
+  const slice = list.slice((page - 1) * LIB_PAGE_SIZE, page * LIB_PAGE_SIZE);
+
+  grid.innerHTML = slice
     .map((entry) => {
       const item = remember(toItem(entry));
       return gridCardHtml(item, { entry, genreName: app.genreName });
     })
     .join("");
+
+  const pager = qs("#libPager");
+  if (pager) {
+    pager.hidden = totalPages <= 1;
+    pager.innerHTML = pager.hidden ? "" : pagerHtml(page, totalPages);
+  }
 }
 
 /** 登记卡片数据，供「已看 / 想看」按钮按 key 反查 */
@@ -1842,6 +1917,16 @@ function bindEvents() {
     if (!btn || btn.disabled || btn.classList.contains("is-active")) return;
     const page = Number(btn.dataset.page);
     if (page) runSearch({ page });
+  });
+
+  qs("#libPager")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-page]");
+    if (!btn || btn.disabled || btn.classList.contains("is-active")) return;
+    const page = Number(btn.dataset.page);
+    if (!page) return;
+    app.library.page = page;
+    renderLibrary();
+    qs("#view-library")?.scrollIntoView({ block: "start", behavior: "smooth" });
   });
 
   // 片库

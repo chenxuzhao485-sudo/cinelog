@@ -51,6 +51,7 @@ export function clearToken() {
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    localStorage.removeItem("cinelog.me.v1");
   } catch {
     /* ignore */
   }
@@ -109,7 +110,23 @@ async function call(payload, { retryAuth = true } = {}) {
 }
 
 /** 用户名 + 口令登录，成功后 token 自动保存 */
-let me = { role: "guest", quota: { count: 0, limit: 200 } };
+const ME_KEY = "cinelog.me.v1";
+const DEFAULT_ME = { role: "guest", quota: { count: 0, limit: 200 } };
+
+function readMeCache() {
+  try {
+    const raw = localStorage.getItem(ME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.role) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// 先用手上次记下的角色渲染，pull 回来再校正——避免刷新瞬间从「管理员」闪成「普通用户」
+let me = readMeCache() || { ...DEFAULT_ME, quota: { ...DEFAULT_ME.quota } };
 
 export function getRole() {
   return me.role;
@@ -122,6 +139,20 @@ export function getQuota() {
 export function setMe(next) {
   if (next && next.role) me.role = next.role;
   if (next && next.quota) me.quota = next.quota;
+  try {
+    localStorage.setItem(ME_KEY, JSON.stringify(me));
+  } catch {
+    /* 存不下就算了 */
+  }
+}
+
+export function clearMe() {
+  me = { ...DEFAULT_ME, quota: { ...DEFAULT_ME.quota } };
+  try {
+    localStorage.removeItem(ME_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 /** 管理员：看有哪些人注册了 */

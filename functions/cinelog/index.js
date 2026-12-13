@@ -157,6 +157,8 @@ const GH_API = "https://api.github.com";
 const GIST_FILE = "cinelog-state.json";
 
 let cachedGistId = process.env.GIST_ID || "";
+/** 内存里的 db 缓存：减少对 GitHub 的往返（写操作会清掉） */
+let dbCache = { value: null, at: 0 };
 
 function ghHeaders() {
   return {
@@ -230,6 +232,11 @@ async function readDb() {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
   if (!cachedGistId) return emptyDb();
 
+  // 同一个实例里 10 秒内的重复读取直接走内存：
+  // 启动时 pull + push 常常连着来，每次都去 GitHub 拉一遍太慢
+  const now = Date.now();
+  if (dbCache.value && now - dbCache.at < 10000) return dbCache.value;
+
   try {
     const gist = await ghFetch(`/gists/${cachedGistId}`);
     const file = gist?.files?.[GIST_FILE];
@@ -240,7 +247,9 @@ async function readDb() {
       content = await raw.text();
     }
     if (!content.trim()) return emptyDb();
-    return normalizeDb(JSON.parse(content));
+    const db = normalizeDb(JSON.parse(content));
+    dbCache = { value: db, at: now };
+    return db;
   } catch (err) {
     if (err.status === 404) return emptyDb();
     throw err;
@@ -250,6 +259,7 @@ async function readDb() {
 async function writeDb(db) {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
   const payload = { [GIST_FILE]: { content: JSON.stringify(db) } };
+  dbCache = { value: null, at: 0 }; // 写完之后缓存作废，下一次读会重新拉
 
   if (!cachedGistId) {
     const created = await ghFetch("/gists", {

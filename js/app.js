@@ -158,18 +158,64 @@ async function startShared() {
 }
 
 async function bootData() {
-  try {
-    const g = await tmdb.genres();
-    app.genres = g;
-    app.genreName = Object.fromEntries([...g.movie, ...g.tv].map((x) => [x.id, x.name]));
-    fillGenreSelects();
-    renderSearchFilters();
-  } catch (err) {
-    toast(err.message || "加载分类失败", "err");
-  }
+  // 分类和首屏并行拉：以前是先等分类回来才去取片，白白多等一次往返
+  const genresReady = tmdb
+    .genres()
+    .then((g) => {
+      app.genres = g;
+      app.genreName = Object.fromEntries([...g.movie, ...g.tv].map((x) => [x.id, x.name]));
+      fillGenreSelects();
+      renderSearchFilters();
+    })
+    .catch((err) => toast(err.message || "加载分类失败", "err"));
+
+  // 先把上次的卡片画出来，网络回来再替换
+  paintCachedFeed();
 
   // 搜索页改成打开时再加载，启动时少发两个请求
-  await Promise.all([refreshFeed(true), renderLibrary()]);
+  await Promise.all([refreshFeed(true), renderLibrary(), genresReady]);
+}
+
+/* ---------- 首屏卡片缓存：刷新时先看到东西，再等网络 ---------- */
+const FEED_CACHE_KEY = "cinelog.feedcache.v1";
+
+function saveFeedCache(cards) {
+  try {
+    const slim = cards.slice(0, 8).map((card) => ({
+      item: card.item,
+      reasons: card.reasons || [],
+      features: card.features || null,
+    }));
+    localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ at: Date.now(), cards: slim }));
+  } catch {
+    /* 存不下就算了 */
+  }
+}
+
+function readFeedCache(maxAge = 12 * 3600 * 1000) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
+    if (!raw || !Array.isArray(raw.cards) || !raw.cards.length) return null;
+    if (Date.now() - (raw.at || 0) > maxAge) return null;
+    return raw.cards;
+  } catch {
+    return null;
+  }
+}
+
+function paintCachedFeed() {
+  const cached = readFeedCache();
+  if (!cached) return;
+  const track = qs("#feedTrack");
+  if (!track) return;
+  track.innerHTML = cached
+    .map((card) => feedCardHtml(card, { genreName: app.genreName }))
+    .join("");
+  app.feed.cards = cached.slice();
+  for (const el of qsa(".feed-card", track)) {
+    paintCardState(el, store.get(el.dataset.key)?.status || "");
+  }
+  updateFeedHint();
 }
 
 /* ============================ 视图路由 ============================ */
@@ -256,7 +302,10 @@ async function refreshFeed(initial = false, { force = false } = {}) {
   try {
     const cards = await engine.fill(8, { quick: true });
     if (gen !== feedGen) return; // 期间又切了范围 / 点了换一批
-    if (initial) track.innerHTML = "";
+    if (initial) {
+      track.innerHTML = "";
+      app.feed.cards = [];
+    }
 
     if (!cards.length) {
       app.feed.exhausted = true;
@@ -282,6 +331,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
     }
     localizeReasons(track);
     cards.forEach((c) => remember(c.item));
+    saveFeedCache(cards);
     app.feed.exhausted = false;
     qs("#feedEmpty").hidden = true;
     sentinel.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>正在找下一批…</span>';

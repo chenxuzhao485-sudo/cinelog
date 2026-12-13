@@ -85,6 +85,11 @@ export class FeedEngine {
     this.relax = 0; // 换一批 / 切范围时回到严格模式
   }
 
+  /** 把已经展示过的 key 记进 shown，后续批次不会重复 */
+  markShown(keys) {
+    for (const key of keys || []) if (key) this.shown.add(key);
+  }
+
   /** 最近刷到过的（跨会话），用来避免每次进站都看到同样几部 */
   recentNs() {
     return this.store?.user || "local";

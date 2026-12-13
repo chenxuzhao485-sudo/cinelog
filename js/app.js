@@ -189,11 +189,21 @@ async function bootData() {
     })
     .catch((err) => toast(err.message || "加载分类失败", "err"));
 
-  // 先把上次的卡片画出来，网络回来再替换
-  paintCachedFeed();
+  // 上次刷到的那一批：直接沿用，不要一进来就换成新的一批
+  const hadCache = paintCachedFeed();
 
   // 搜索页改成打开时再加载，启动时少发两个请求
-  await Promise.all([refreshFeed(true), renderLibrary(), genresReady]);
+  await Promise.all([hadCache ? Promise.resolve() : refreshFeed(true), renderLibrary(), genresReady]);
+
+  // 用缓存起头时，滑到底再继续要下一批
+  if (hadCache) {
+    const sentinel = qs("#feedSentinel");
+    if (sentinel) {
+      sentinel.hidden = false;
+      sentinel.innerHTML = ""; // 别常驻「正在找下一批」
+    }
+    observeSentinel();
+  }
 }
 
 /* ---------- 首屏卡片缓存：刷新时先看到东西，再等网络 ---------- */
@@ -225,17 +235,20 @@ function readFeedCache(maxAge = 12 * 3600 * 1000) {
 
 function paintCachedFeed() {
   const cached = readFeedCache();
-  if (!cached) return;
+  if (!cached) return false;
   const track = qs("#feedTrack");
-  if (!track) return;
+  if (!track) return false;
   track.innerHTML = cached
     .map((card) => feedCardHtml(card, { genreName: app.genreName }))
     .join("");
   app.feed.cards = cached.slice();
+  // 让引擎知道这批已经露过面，下一批不会重复
+  engine.markShown?.(cached.map((card) => card.item.key));
   for (const el of qsa(".feed-card", track)) {
     paintCardState(el, store.get(el.dataset.key)?.status || "");
   }
   updateFeedHint();
+  return true;
 }
 
 /* ============================ 视图路由 ============================ */

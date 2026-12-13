@@ -206,31 +206,66 @@ async function bootData() {
   }
 }
 
-/* ---------- 首屏卡片缓存：刷新时先看到东西，再等网络 ---------- */
-const FEED_CACHE_KEY = "cinelog.feedcache.v1";
+/* ---------- 刷片缓存（多级）：内存 → localStorage 多批 → 网络 ---------- */
+const FEED_CACHE_KEY = "cinelog.feed.v2";
+const FEED_CACHE_BATCHES = 4; // 最多记住最近 4 批，约 32 张
+const FEED_CACHE_TTL = 24 * 3600 * 1000;
 
-function saveFeedCache(cards) {
+/** 内存里的一份，避免每次都 JSON.parse */
+let feedCacheMem = null;
+
+function readFeedCacheAll() {
+  if (feedCacheMem) return feedCacheMem;
   try {
-    const slim = cards.slice(0, 8).map((card) => ({
-      item: card.item,
-      reasons: card.reasons || [],
-      features: card.features || null,
-    }));
-    localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ at: Date.now(), cards: slim }));
+    const raw = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
+    if (!raw || !Array.isArray(raw.batches)) return null;
+    if (Date.now() - (raw.at || 0) > FEED_CACHE_TTL) return null;
+    feedCacheMem = raw;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function writeFeedCache(next) {
+  feedCacheMem = next;
+  try {
+    localStorage.setItem(FEED_CACHE_KEY, JSON.stringify(next));
   } catch {
     /* 存不下就算了 */
   }
 }
 
-function readFeedCache(maxAge = 12 * 3600 * 1000) {
+function pushFeedCache(cards) {
+  if (!cards?.length) return;
+  const slim = cards.map((card) => ({
+    item: card.item,
+    reasons: card.reasons || [],
+    features: card.features || null,
+  }));
+  const prev = readFeedCacheAll();
+  const batches = [...(prev?.batches || []), slim].slice(-FEED_CACHE_BATCHES);
+  writeFeedCache({ at: Date.now(), batches });
+}
+
+function clearFeedCache() {
+  feedCacheMem = null;
   try {
-    const raw = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
-    if (!raw || !Array.isArray(raw.cards) || !raw.cards.length) return null;
-    if (Date.now() - (raw.at || 0) > maxAge) return null;
-    return raw.cards;
+    localStorage.removeItem(FEED_CACHE_KEY);
   } catch {
-    return null;
+    /* ignore */
   }
+}
+
+function saveFeedCache(cards) {
+  pushFeedCache(cards);
+}
+
+function readFeedCache() {
+  const all = readFeedCacheAll();
+  if (!all?.batches?.length) return null;
+  const flat = all.batches.flat();
+  return flat.length ? flat : null;
 }
 
 function paintCachedFeed() {
@@ -337,6 +372,8 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       </div>`;
     }
     sentinel.innerHTML = "";
+    // 换一批 = 用户主动换血，清空多批缓存
+    clearFeedCache();
     // 回到顶部：否则内容替换后滚动位置会被 clamp 到最底部
     const scrollerEl = qs("#feedScroller");
     if (scrollerEl) scrollerEl.scrollTop = 0;

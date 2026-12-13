@@ -498,6 +498,8 @@ function dedupeLibrary() {
     }
     const prevAni = String(prev.key).startsWith("anilist:");
     const curAni = String(entry.key).startsWith("anilist:");
+    // 类型不同（电影 vs 剧集）就不合并，避免同名同年的不同作品被误删
+    if (prev.type && entry.type && prev.type !== entry.type) continue;
     if (prevAni && !curAni) {
       // 保留 TMDB 那条，删掉 AniList 的
       byTitle.set(sig, entry);

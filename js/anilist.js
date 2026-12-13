@@ -9,7 +9,7 @@
  */
 
 const ENDPOINT = "https://graphql.anilist.co";
-const CACHE_KEY = "cinelog.anilist.v2";
+const CACHE_KEY = "cinelog.anilist.v3"; // v3：取样页变化 + 收紧 TMDB 匹配
 const TTL = 12 * 60 * 60 * 1000;
 const PER_PAGE = 20;
 
@@ -237,11 +237,14 @@ export async function enrichWithTmdb(items, batch) {
 
     const zhTitle = hit.title || hit.name || "";
     const hitYear = Number(String(hit.release_date || hit.first_air_date || "").slice(0, 4)) || 0;
-    const sameYear = !item.year || !hitYear || Math.abs(hitYear - item.year) <= 1;
+
+    // 必须两边都有年份且相差 ≤1 年，宁可不换也别张冠李戴（否则会冒出《法律与秩序》）
+    const trust = Boolean(item.year && hitYear && Math.abs(hitYear - item.year) <= 1);
+    if (!trust) return item;
 
     return {
       ...item,
-      title: zhTitle && sameYear ? zhTitle : item.title,
+      title: zhTitle || item.title,
       zhTitle: zhTitle || "",
       tmdbKey: `${hit.media_type === "tv" ? "tv" : "movie"}:${hit.id}`,
       tmdbId: hit.id,

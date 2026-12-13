@@ -8,6 +8,7 @@
  */
 
 import { looksLikeBearer } from "./util.js";
+import { kindLabel } from "./kind.js";
 
 export const DEFAULT_BASE = "https://api.themoviedb.org/3";
 
@@ -60,7 +61,7 @@ function yearFrom(raw) {
 export function normalizeItem(raw, type) {
   if (!raw || !raw.id) return null;
   const isTv = type === "tv";
-  return {
+  const item = {
     key: `${type}:${raw.id}`,
     type,
     id: raw.id,
@@ -76,8 +77,9 @@ export function normalizeItem(raw, type) {
     genreIds: Array.isArray(raw.genre_ids) ? raw.genre_ids.slice() : (raw.genres || []).map((g) => g.id),
     lang: raw.original_language || "",
     countries: Array.isArray(raw.origin_country) ? raw.origin_country.slice() : [],
-    mediaLabel: isTv ? "剧集" : "电影",
   };
+  item.mediaLabel = kindLabel(item);
+  return item;
 }
 
 export function normalizeDetails(raw, type) {
@@ -109,7 +111,7 @@ export function normalizeDetails(raw, type) {
 
   const genres = (raw.genres || []).map((g) => ({ id: g.id, name: g.name }));
 
-  return {
+  const details = {
     key: `${type}:${raw.id}`,
     type,
     id: raw.id,
@@ -149,6 +151,8 @@ export function normalizeDetails(raw, type) {
       .filter(Boolean),
     similar: ((raw.similar && raw.similar.results) || []).map((r) => normalizeItem(r, type)).filter(Boolean),
   };
+  details.mediaLabel = kindLabel(details);
+  return details;
 }
 
 export class Tmdb {

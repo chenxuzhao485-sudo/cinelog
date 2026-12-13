@@ -19,7 +19,7 @@ import {
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
-import { galaxyOf, isAnimeEntry } from "./kind.js";
+import { galaxyOf, isAnimeEntry, kindLabel } from "./kind.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
@@ -802,7 +802,7 @@ function toItem(entry) {
     votes: 0,
     popularity: 0,
     genreIds: entry.features?.genres || [],
-    mediaLabel: entry.type === "tv" ? "剧集" : "电影",
+    mediaLabel: kindLabel(entry),
   };
 }
 

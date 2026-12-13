@@ -29,3 +29,14 @@ export function galaxyOf(entry) {
   if (isAnimeEntry(entry)) return "anime";
   return entry?.type === "tv" ? "tv" : "movie";
 }
+
+/**
+ * 界面上显示的类型名：电影 / 剧集 / 动漫
+ * 全站只用这一个函数，别再各处写 `type === "tv" ? "剧集" : "电影"`——
+ * 那正是番剧被标成"剧集"的原因。
+ */
+export function kindLabel(entry) {
+  if (!entry) return "";
+  if (isAnimeEntry(entry)) return "动漫";
+  return entry.type === "tv" ? "剧集" : "电影";
+}

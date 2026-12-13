@@ -2,6 +2,7 @@
 
 import { escapeHtml, fmtNum } from "./util.js";
 import { img } from "./tmdb.js";
+import { kindLabel } from "./kind.js";
 
 const ICON = { movie: "🎬", tv: "📺" };
 
@@ -79,7 +80,7 @@ function genreNamesOf(item, genreName) {
 export function feedCardHtml(card, { genreName = {} } = {}) {
   const item = card.item;
   const genres = genreNamesOf(item, genreName);
-  const kicker = [item.type === "tv" ? "剧集" : "电影", item.year || "", runtimeLabel(item)]
+  const kicker = [kindLabel(item), item.year || "", runtimeLabel(item)]
     .filter(Boolean)
     .join(" · ");
 

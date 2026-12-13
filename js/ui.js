@@ -47,6 +47,9 @@ const JOB_ZH = {
 
 const zh = (map, value) => (value ? map[value] || value : "");
 
+/** 评分档位：高分绿、中段金、低分灰 */
+const scoreTier = (vote) => (vote >= 8 ? "high" : vote >= 6.5 ? "mid" : "low");
+
 const metaJoin = (parts) =>
   parts.filter(Boolean).join('<span class="dot">·</span>');
 
@@ -75,7 +78,7 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
     .join(" · ");
 
   const meta = metaJoin([
-    item.vote ? `<span class="score-pill">★ ${item.vote.toFixed(1)}</span>` : "",
+    item.vote ? `<span class="score-pill score-pill--${scoreTier(item.vote)}">★ ${item.vote.toFixed(1)}</span>` : "",
     item.votes ? `${fmtNum(item.votes)} 人评` : "",
     ...genres.slice(0, 3).map((g) => `<span class="chip chip--static">${escapeHtml(g)}</span>`),
   ]);
@@ -138,7 +141,7 @@ export function gridCardHtml(item, { entry = null, genreName = {} } = {}) {
   const meta = metaJoin([
     item.year ? String(item.year) : "",
     `<span>${ICON[item.type] || ""}</span>`,
-    item.vote ? `<span class="score-pill">★ ${item.vote.toFixed(1)}</span>` : "",
+    item.vote ? `<span class="score-pill score-pill--${scoreTier(item.vote)}">★ ${item.vote.toFixed(1)}</span>` : "",
     genres[0] ? escapeHtml(genres[0]) : "",
   ]);
 
@@ -172,7 +175,7 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
   const meta = metaJoin([
     details.year ? String(details.year) : "",
     runtimeLabel(details) ? escapeHtml(runtimeLabel(details)) : "",
-    details.vote ? `<span class="score-pill">★ ${details.vote.toFixed(1)}</span>` : "",
+    details.vote ? `<span class="score-pill score-pill--${scoreTier(details.vote)}">★ ${details.vote.toFixed(1)}</span>` : "",
     details.votes ? `${fmtNum(details.votes)} 人评` : "",
     details.status ? escapeHtml(zh(STATUS_ZH, details.status)) : "",
   ]);
@@ -358,23 +361,55 @@ export function personHeadHtml(person, count = 0) {
 }
 
 export function statsHtml(counts, genreName = {}) {
+  const watched = counts.watched || 0;
+  const wish = counts.wish || 0;
+  const progress = counts.inProgress || 0;
+  const sum = Math.max(1, watched + wish + progress);
+  const share = (n) => (n > 0 ? Math.max(4, Math.round((n / sum) * 100)) : 0);
+
   const top = counts.genres
     .slice(0, 2)
-    .map(([id, n]) => `${genreName[id] || `#${id}`} ${n}`)
-    .join(" · ");
-  const cells = [
-    { num: counts.watched, label: "看过" },
-    { num: counts.wish, label: "想看" },
-    { num: counts.inProgress, label: "追剧中" },
-    { num: counts.rated ? counts.avgRating.toFixed(1) : "—", label: "平均评分" },
-    { num: top || "—", label: "偏好类型" },
-  ];
-  return cells
-    .map(
-      (c) =>
-        `<div class="stat"><div class="stat__num">${escapeHtml(String(c.num))}</div><div class="stat__label">${escapeHtml(c.label)}</div></div>`,
-    )
-    .join("");
+    .map(([id, n]) => ({ name: genreName[id] || `#${id}`, n }));
+  const maxTop = Math.max(1, ...top.map((t) => t.n));
+
+  const rating = counts.rated ? counts.avgRating.toFixed(1) : "—";
+  const stars = counts.rated ? Math.round(counts.avgRating / 2) : 0;
+
+  const tasteRows = top.length
+    ? top
+        .map(
+          (t) => `<div class="taste-row">
+            <span>${escapeHtml(t.name)}</span>
+            <i><b style="width:${Math.round((t.n / maxTop) * 100)}%"></b></i>
+            <em>${t.n}</em>
+          </div>`,
+        )
+        .join("")
+    : '<div class="stat__hint">还没标记过，先去刷片</div>';
+
+  return `
+<div class="stat stat--hero">
+  <div class="stat__kicker">看过</div>
+  <div class="stat__xl">${watched}</div>
+  <div class="stat-bar" role="img" aria-label="片库构成：看过 ${watched}，想看 ${wish}，追剧中 ${progress}">
+    <i class="is-watched" style="width:${share(watched)}%"></i>
+    <i class="is-wish" style="width:${share(wish)}%"></i>
+    <i class="is-progress" style="width:${share(progress)}%"></i>
+  </div>
+  <div class="stat__legend">
+    <span><b class="dot-watched"></b>想看 ${wish}</span>
+    <span><b class="dot-progress"></b>追剧中 ${progress}</span>
+  </div>
+</div>
+<div class="stat stat--rating">
+  <div class="stat__kicker">平均评分</div>
+  <div class="stat__xl stat__xl--gold">${rating}</div>
+  <div class="stat__stars" aria-hidden="true">${"★".repeat(stars)}${"☆".repeat(Math.max(0, 5 - stars))}</div>
+</div>
+<div class="stat stat--taste">
+  <div class="stat__kicker">偏好类型</div>
+  <div class="taste-rows">${tasteRows}</div>
+</div>`;
 }
 
 /* ---------------- 通用 ---------------- */

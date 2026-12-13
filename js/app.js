@@ -1505,6 +1505,15 @@ function bindEvents() {
       return;
     }
 
+    // 弹窗内部由 wireDetail 自己处理；这里接住弹窗之外的（比如影谱侧栏里的影片行）
+    if (!event.target.closest(".modal__box")) {
+      const opener = event.target.closest("[data-open]");
+      if (opener) {
+        openDetail(opener.dataset.open);
+        return;
+      }
+    }
+
     const mini = event.target.closest(".card .mini-btn");
     if (mini) {
       const host = mini.closest(".card");

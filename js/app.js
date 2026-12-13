@@ -255,7 +255,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
   }
 
   try {
-    const cards = await engine.fill(6, { quick: initial });
+    const cards = await engine.fill(8, { quick: true });
     if (gen !== feedGen) return; // 期间又切了范围 / 点了换一批
     if (initial) track.innerHTML = "";
 
@@ -339,7 +339,7 @@ function observeSentinel() {
     (entries) => {
       if (entries.some((e) => e.isIntersecting) && app.view === "feed") refreshFeed(false);
     },
-    { root: scroller, rootMargin: "1500px" },
+    { root: scroller, rootMargin: "2600px" },
   );
   app.feed.observer.observe(sentinel);
 }

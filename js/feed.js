@@ -479,10 +479,12 @@ export class FeedEngine {
     // 只留「属于你爱看的类型」的片（探索位另算，不受此限）
     const favIds = new Set(topGenresList.map((g) => String(g.id)));
     if (favIds.size) {
-      out = out.filter((x) => {
+      const narrowed = out.filter((x) => {
         const ids = (x.genreIds || []).map(String);
         return ids.some((id) => favIds.has(id));
       });
+      // 命中太少就用放宽的结果，别让「刷到底」变成常态
+      if (narrowed.length >= 12) out = narrowed;
     }
 
     if (typeof window !== "undefined") {

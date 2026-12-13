@@ -150,17 +150,20 @@ export async function queryTag(tagId, page = 1, { sort = "popularity", poolPages
     // 每个标签取 3 页，至少覆盖老番和新番两个年代。
     const samplePages = [1, 3, 5];
 
+    // 这几个请求彼此独立，并发发出去；串行时 9 次往返要 4-5 秒
+    const jobs = [];
     for (const tag of tags.slice(0, 3)) {
-      for (const p of samplePages) {
-        const data = await fetchPage(tag, p);
-        const media = data.media || [];
-        for (const m of media) {
-          const item = normalize(m);
-          if (item) collected.push(item);
-        }
-        total = Math.max(total, data.pageInfo?.total || 0);
-        if (!media.length) break;
+      for (const p of samplePages) jobs.push(fetchPage(tag, p).catch(() => null));
+    }
+    const pages = await Promise.all(jobs);
+    for (const data of pages) {
+      if (!data) continue;
+      const media = data.media || [];
+      for (const m of media) {
+        const item = normalize(m);
+        if (item) collected.push(item);
       }
+      total = Math.max(total, data.pageInfo?.total || 0);
     }
     const seen = new Set();
     const items = [];
@@ -225,42 +228,81 @@ function stripHtml(html) {
 }
 
 /** 用 TMDB 补中文标题和海报（按片名搜，命中且年份接近才替换） */
+const ZH_CACHE_KEY = "cinelog.zh.v1";
+
+function readZhCache() {
+  try {
+    return JSON.parse(localStorage.getItem(ZH_CACHE_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeZhCache(map) {
+  try {
+    const keys = Object.keys(map);
+    if (keys.length > 1500) {
+      for (const k of keys.slice(0, keys.length - 1500)) delete map[k];
+    }
+    localStorage.setItem(ZH_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    /* 存不下就算了 */
+  }
+}
+
 export async function enrichWithTmdb(items, batch) {
   if (!items?.length) return items;
-  const requests = items.map((item) => ({
-    path: "/3/search/multi",
-    query: { query: item.title, page: 1, language: "zh-CN" },
-  }));
 
-  let results = [];
-  try {
-    results = await batch(requests);
-  } catch {
-    return items;
+  // 译名缓存：同一部片只查一次 TMDB，翻页/切换标签都不用重查
+  const cache = readZhCache();
+  const apply = (item) => {
+    const hit = cache[item.key];
+    if (!hit) return item;
+    return { ...item, title: hit.t || item.title, zhTitle: hit.z || "", tmdbKey: hit.k || item.tmdbKey };
+  };
+
+  const pending = items.filter((item) => !cache[item.key]);
+  if (pending.length) {
+    const requests = pending.map((item) => ({
+      path: "/3/search/multi",
+      query: { query: item.title, page: 1, language: "zh-CN" },
+    }));
+
+    let results = [];
+    try {
+      results = await batch(requests);
+    } catch {
+      results = [];
+    }
+
+    const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+    pending.forEach((item, i) => {
+      const list = results[i]?.data?.results || [];
+      const hit = list.find((r) => r.media_type === "tv" || r.media_type === "movie");
+      if (!hit) return;
+
+      const zhTitle = hit.title || hit.name || "";
+      const hitYear = Number(String(hit.release_date || hit.first_air_date || "").slice(0, 4)) || 0;
+      // 原名一致，或年份相差 ≤2 年，都算可信
+      const sameName =
+        norm(hit.original_title) === norm(item.title) || norm(hit.original_name) === norm(item.title);
+      const nearYear = Boolean(item.year && hitYear && Math.abs(hitYear - item.year) <= 2);
+      if (!sameName && !nearYear) return;
+
+      cache[item.key] = {
+        t: zhTitle || item.title,
+        z: zhTitle && zhTitle !== item.title ? zhTitle : "",
+        k: `${hit.media_type === "tv" ? "tv" : "movie"}:${hit.id}`,
+      };
+    });
+    writeZhCache(cache);
   }
 
-  return items.map((item, i) => {
-    const list = results[i]?.data?.results || [];
-    const hit = list.find((r) => r.media_type === "tv" || r.media_type === "movie");
-    if (!hit) return item;
-
-    const zhTitle = hit.title || hit.name || "";
-    const hitYear = Number(String(hit.release_date || hit.first_air_date || "").slice(0, 4)) || 0;
-
-    // 必须两边都有年份且相差 ≤1 年，宁可不换也别张冠李戴（否则会冒出《法律与秩序》）
-    const trust = Boolean(item.year && hitYear && Math.abs(hitYear - item.year) <= 1);
-    if (!trust) return item;
-
-    return {
-      ...item,
-      title: zhTitle || item.title,
-      zhTitle: zhTitle || "",
-      tmdbKey: `${hit.media_type === "tv" ? "tv" : "movie"}:${hit.id}`,
-      tmdbId: hit.id,
-      poster: hit.poster_path || item.poster,
-      vote: Number(hit.vote_average) || item.vote,
-      votes: Number(hit.vote_count) || item.votes,
-    };
+  return items.map((item) => {
+    const base = apply(item);
+    if (base === item) return item;
+    return { ...base, poster: base.poster || item.poster };
   });
 }
 

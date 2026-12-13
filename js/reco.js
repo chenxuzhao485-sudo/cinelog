@@ -20,6 +20,7 @@ export const BLEND = {
   similarity: 0.84,
   quality: 0.11,
   niche: 0.05,
+  dislike: 0.18, // 和「跳过」的东西越像，扣分越多
 };
 
 /* 探索机制：一直按相似度推会越推越窄（回音室）。
@@ -48,13 +49,14 @@ function add(map, key, delta) {
   map.set(k, (map.get(k) || 0) + delta);
 }
 
-export function buildTaste(entries) {
+export function buildTaste(entries, { kind = "all" } = {}) {
   const taste = {
     genres: new Map(),
     keywords: new Map(),
     people: new Map(),
     director: new Map(),
     decade: new Map(),
+    dislike: new Map(), // 「跳过」的东西单独建一份负向画像
     samples: 0,
     avgRating: 0,
   };
@@ -64,6 +66,19 @@ export function buildTaste(entries) {
   for (const entry of entries || []) {
     const f = entry?.features;
     if (!f) continue;
+
+    // 按刷片范围过滤：电影只看电影样本，剧集只看剧集，动漫只看动画
+    if (kind === "movie" && entry.type !== "movie") continue;
+    if (kind === "tv" && entry.type !== "tv") continue;
+    if (kind === "anime" && !(f.genres || []).includes(16)) continue;
+
+    // 跳过的不进正向画像，进负向画像
+    if (entry.status === "skipped") {
+      for (const id of f.genres || []) add(taste.dislike, `g:${id}`, 1);
+      for (const id of (f.keywords || []).slice(0, 8)) add(taste.dislike, `k:${id}`, 0.5);
+      for (const id of (f.director || []).slice(0, 4)) add(taste.dislike, `d:${id}`, 0.8);
+      continue;
+    }
     const w = entryWeight(entry);
 
     for (const id of f.genres || []) add(taste.genres, id, w * FEATURE_WEIGHT.genres);
@@ -150,26 +165,38 @@ export function nicheOf(item) {
   return Math.min(1, Math.max(0, 1 - scaled));
 }
 
-function finalScore(similarity, item) {
+function finalScore(similarity, item, dislikeSim = 0) {
   const score =
-    BLEND.similarity * similarity + BLEND.quality * qualityOf(item) + BLEND.niche * nicheOf(item);
+    BLEND.similarity * similarity +
+    BLEND.quality * qualityOf(item) +
+    BLEND.niche * nicheOf(item) -
+    BLEND.dislike * dislikeSim;
   return {
     score: Math.round(score * 10000) / 10000,
     similarity: Math.round(similarity * 1000) / 1000,
+    dislike: Math.round(dislikeSim * 1000) / 1000,
     niche: Math.round(nicheOf(item) * 1000) / 1000,
   };
+}
+
+/** 和「跳过过的东西」有多像（0~1），用于扣分 */
+export function dislikeSimilarity(vector, taste) {
+  const dislike = taste?.dislike;
+  if (!dislike || !dislike.size) return 0;
+  return cosine(vector, dislike);
 }
 
 /** 第一阶段：只有列表页的类型信息，用来粗筛候选 */
 export function lightScore(item, taste, tasteVec = tasteVector(taste)) {
   const v = new Map();
   for (const id of item?.genreIds || []) add(v, `g:${id}`, FEATURE_WEIGHT.genres);
-  return finalScore(cosine(v, tasteVec), item);
+  return finalScore(cosine(v, tasteVec), item, dislikeSimilarity(v, taste));
 }
 
 /** 第二阶段：拿到详情（关键词 / 演员 / 导演）后的完整打分 */
 export function fullScore(features, item, taste, tasteVec = tasteVector(taste)) {
-  return finalScore(cosine(vectorOf(features), tasteVec), item);
+  const v = vectorOf(features);
+  return finalScore(cosine(v, tasteVec), item, dislikeSimilarity(v, taste));
 }
 
 /** 推荐理由（给用户看的一句话几条） */
@@ -245,14 +272,17 @@ export function exploreScore(item, taste, tasteVec = tasteVector(taste)) {
   for (const id of item?.genreIds || []) add(v, `g:${id}`, FEATURE_WEIGHT.genres);
   const similarity = cosine(v, tasteVec);
   const novelty = 1 - similarity;
+  const dislikeSim = dislikeSimilarity(v, taste);
   const raw =
     EXPLORE.blend.quality * qualityOf(item) +
     EXPLORE.blend.novelty * novelty +
-    EXPLORE.blend.niche * nicheOf(item);
+    EXPLORE.blend.niche * nicheOf(item) -
+    0.3 * dislikeSim; // 探索也别推你明确跳过过的那一类
   return {
     score: Math.round(raw * 10000) / 10000,
     similarity: Math.round(similarity * 1000) / 1000,
     novelty: Math.round(novelty * 1000) / 1000,
+    dislike: Math.round(dislikeSim * 1000) / 1000,
     niche: Math.round(nicheOf(item) * 1000) / 1000,
   };
 }

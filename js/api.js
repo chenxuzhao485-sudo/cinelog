@@ -56,6 +56,27 @@ export function clearToken() {
   }
 }
 
+
+/** 带重试的 POST：CloudBase 边缘节点偶发证书/网络抖动，重试一次基本能过 */
+async function postJson(payload, { retries = 2, timeout = 15000 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const res = await fetch(API_BASE, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeout),
+      });
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  throw new ApiError(`连不上服务器：${lastErr?.message || "网络错误"}`, { status: 0 });
+}
+
 async function call(payload, { retryAuth = true } = {}) {
   let res;
   try {

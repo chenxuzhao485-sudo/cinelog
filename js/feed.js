@@ -64,7 +64,11 @@ export class FeedEngine {
     this.busyAt = Date.now();
     this.lastError = "";
     try {
-      const taste = buildTaste(this.store.tastingEntries());
+      // 分范围建画像：电影/剧集/动漫各用各的样本；样本太少就退回全部
+      let taste = buildTaste(this.store.tastingEntries(), { kind: this.kind });
+      if (taste.samples < 3 && this.kind !== "all") {
+        taste = buildTaste(this.store.tastingEntries(), { kind: "all" });
+      }
       const genreIds = (await this.safe(() => this.tmdb.genres(), null)) || { movie: [], tv: [] };
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
       const names = buildNamesIndex(this.store.all(), genreName);

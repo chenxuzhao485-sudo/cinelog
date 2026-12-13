@@ -265,11 +265,27 @@ export class Store {
     return Object.keys(this.state.items).length !== before;
   }
 
-  /** 服务端返回的合并结果为准，整份替换（推送上行后用） */
+  /** 服务端返回的合并结果打底；本地在这次往返期间新改的条目要保住 */
   applyServer(remote) {
     const incoming = normalizeState(remote);
+    const localItems = this.state.items;
+    const localRemoved = this.state.removed;
+
     this.state.items = incoming.items;
     this.state.removed = incoming.removed;
+
+    for (const [key, entry] of Object.entries(localItems)) {
+      const mine = this.state.items[key];
+      if (!mine || (entry.updatedAt || 0) > (mine.updatedAt || 0)) this.state.items[key] = entry;
+    }
+    for (const [key, ts] of Object.entries(localRemoved)) {
+      if ((ts || 0) > (this.state.removed[key] || 0)) this.state.removed[key] = ts;
+    }
+    for (const [key, ts] of Object.entries(this.state.removed)) {
+      const entry = this.state.items[key];
+      if (entry && (entry.updatedAt || 0) <= (ts || 0)) delete this.state.items[key];
+    }
+
     this.state.updatedAt = Math.max(this.state.updatedAt || 0, incoming.updatedAt || 0);
     this.save();
   }

@@ -1289,6 +1289,7 @@ async function pushNow() {
   if (!api.getToken()) return;
   pushing = true;
   setSyncState("busy");
+  const pushedAt = store.state.updatedAt || 0;
   try {
     // 只上传片库本体，别把本地设置（可能含旧 Key）带到共享数据里
     const snapshot = store.exportState();
@@ -1308,6 +1309,8 @@ async function pushNow() {
     if (err.needsLogin) showGate("登录已过期，请重新输入口令");
   } finally {
     pushing = false;
+    // 上传期间又标记了新片：这次改动还没上行，补一次
+    if ((store.state.updatedAt || 0) > pushedAt) schedulePush();
   }
 }
 

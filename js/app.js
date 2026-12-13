@@ -19,7 +19,7 @@ import {
 import { debounce, qs, qsa } from "./util.js";
 import { initVersionWatch } from "./version.js";
 import { openPrivacy } from "./privacy.js";
-import { TasteGraph } from "./taste-graph.js";
+import { TasteGraph, galaxyOf } from "./taste-graph.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
@@ -947,12 +947,9 @@ function tasteFilmsFor(id, limit = 4) {
     if (!f) return false;
 
     // 同一部片只属于一个星系，跨星系的片不该出现在这个标签下
-    if (cluster) {
-      const genres = (f.genres || []).map(Number);
-      const own = genres.includes(16) ? "anime" : entry.type === "tv" ? "tv" : "movie";
-      if (own !== cluster) return false;
-    }
+    if (cluster && galaxyOf(entry) !== cluster) return false;
 
+    if (kind === "tag") return (f.keywordNames || []).map((k) => String(k).toLowerCase()).includes(label);
     if (kind === "country") return (f.countries || []).includes(label);
     if (kind === "decade") return f.decade === label;
     if (kind === "genre") return gid ? (f.genres || []).map(String).includes(String(gid)) : false;
@@ -995,7 +992,8 @@ function renderTastePanel(id) {
 
   const total = graph.nodes.reduce((s, n) => s + n.weight, 0) || 1;
   const pct = Math.round((node.weight / total) * 100);
-  const kindLabel = { genre: "类型", country: "国家 / 地区", decade: "年代" }[node.kind] || "标签";
+  const kindLabel =
+    { genre: "类型", country: "国家 / 地区", decade: "年代", tag: "番剧标签" }[node.kind] || "标签";
   const related = graph.neighborsOf ? graph.neighborsOf(id, 6) : [];
   const films = tasteFilmsFor(id, 4);
 

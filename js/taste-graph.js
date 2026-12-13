@@ -30,7 +30,61 @@ const KIND_COLOR = {
   genre: { base: "#f0b429", glow: "240,180,41" },
   country: { base: "#5b9dff", glow: "91,157,255" },
   decade: { base: "#35d07f", glow: "53,208,127" },
+  tag: { base: "#c084fc", glow: "192,132,252" },
 };
+
+/* 番剧标签：只收常见 keyword，中英对照（TMDB 的 keyword 只有英文） */
+const ANIME_TAGS = {
+  harem: "后宫",
+  "school life": "校园",
+  isekai: "异世界",
+  mecha: "机甲",
+  "magical girl": "魔法少女",
+  "slice of life": "日常",
+  romance: "恋爱",
+  ecchi: "擦边",
+  sister: "妹妹",
+  "older sister": "姐姐",
+  "childhood friend": "青梅竹马",
+  tsundere: "傲娇",
+  yandere: "病娇",
+  "love triangle": "三角恋",
+  "coming of age": "成长",
+  tragedy: "悲剧",
+  "based on manga": "漫改",
+  "based on novel": "轻改",
+  "based on video game": "游改",
+  supernatural: "超自然",
+  "time travel": "时间旅行",
+  "high school": "高中",
+  friendship: "友情",
+  revenge: "复仇",
+  military: "军事",
+  space: "太空",
+  robot: "机器人",
+  demon: "妖魔",
+  ninja: "忍者",
+  samurai: "武士",
+  idol: "偶像",
+  music: "音乐",
+  sports: "运动",
+};
+
+/** 一部片算不算「动漫：日式动画」——动画分类 + （日本 或 anime 关键词） */
+export function isAnimeEntry(entry) {
+  const f = entry?.features || {};
+  const genres = (f.genres || []).map(Number);
+  if (!genres.includes(16)) return false;
+  const countries = f.countries || [];
+  const kws = (f.keywordNames || []).map((k) => String(k).toLowerCase());
+  return countries.includes("JP") || kws.includes("anime");
+}
+
+/** 一部片归哪个星系：动漫优先，其余按 type */
+export function galaxyOf(entry) {
+  if (isAnimeEntry(entry)) return "anime";
+  return entry?.type === "tv" ? "tv" : "movie";
+}
 
 /** 影谱的星系范围：全部 / 电影 / 剧集 / 动漫（动画分类 id 16） */
 function matchTasteFilter(entry, kind) {
@@ -126,9 +180,7 @@ export class TasteGraph {
       .filter((e) => e.features && matchTasteFilter(e, this.filter));
     const buckets = { movie: [], tv: [], anime: [] };
     for (const entry of entries) {
-      const genres = (entry.features.genres || []).map(Number);
-      const key = genres.includes(16) ? "anime" : entry.type === "tv" ? "tv" : "movie";
-      buckets[key].push(entry);
+      buckets[galaxyOf(entry)].push(entry);
     }
 
     // 2) 攒够数量才解锁成独立星系
@@ -155,12 +207,32 @@ export class TasteGraph {
     });
     this.centers = centers;
 
-    const bump = (cluster, kind, label, weight) => {
+    // 番剧标签：只保留出现 ≥2 次的高频 keyword，最多 12 个
+    const tagCount = new Map();
+    for (const entry of buckets.anime) {
+      for (const kw of entry.features.keywordNames || []) {
+        const en = String(kw).toLowerCase();
+        if (!ANIME_TAGS[en]) continue;
+        tagCount.set(en, (tagCount.get(en) || 0) + 1);
+      }
+    }
+    const activeTags = new Set(
+      [...tagCount.entries()]
+        .filter(([, n]) => n >= 2)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([en]) => en),
+    );
+
+    const bump = (cluster, kind, label, weight, key) => {
       if (!label) return null;
-      const id = `${cluster}|${kind}:${label}`;
+      const id = `${cluster}|${kind}:${key || label}`;
       let node = nodes.get(id);
       if (!node) {
-        node = { id, cluster, kind, label, weight: 0, count: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+        node = {
+          id, cluster, kind, label, key: key || label,
+          weight: 0, count: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+        };
         nodes.set(id, node);
       }
       node.weight += weight;
@@ -180,6 +252,14 @@ export class TasteGraph {
         }
         for (const country of f.countries || []) ids.push(bump(g.key, "country", country, w));
         if (f.decade) ids.push(bump(g.key, "decade", f.decade, w));
+
+        // 只有动漫星系加番剧标签
+        if (g.key === "anime") {
+          for (const kw of f.keywordNames || []) {
+            const en = String(kw).toLowerCase();
+            if (activeTags.has(en)) ids.push(bump("anime", "tag", ANIME_TAGS[en], w, en));
+          }
+        }
 
         const clean = ids.filter(Boolean);
         for (let i = 0; i < clean.length; i += 1) {

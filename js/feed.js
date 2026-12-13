@@ -183,6 +183,13 @@ export class FeedEngine {
         const merged = interleave(quickPicked, explorePicked);
         for (const card of merged) this.shown.add(card.item.key);
         this.remember(merged);
+        if (typeof window !== "undefined") {
+          window.__feedBatch = merged.map((c) => ({
+            t: c.item?.title,
+            ex: Boolean(c.explore),
+            g: (c.item?.genreIds || []).join(","),
+          }));
+        }
         this.prefetchDetails(quickPicked.map((c) => ({ type: c.item.type, id: c.item.id })));
         return merged;
       }

@@ -333,7 +333,20 @@ export async function tmdb(path, params = {}) {
 }
 /** 批量转发：一次往返拿多个 TMDB 结果，顺序与入参一致 */
 /** 登录页背景：本周热门海报（免登录），失败就当没有 */
+let pendingSpot;
 export async function spotlight() {
+  const key = "public:spotlight:v1";
+  const fallback = diskCache[key];
+  const hit = cacheGet(key);
+  if (hit) return hit;
+  if (!pendingSpot) pendingSpot = fetchSpotlight().then(items => {
+    if (items.length) cacheSet(key, items);
+    return items.length ? items : (fallback?.v || []);
+  }).finally(() => { pendingSpot = null; });
+  return pendingSpot;
+}
+
+async function fetchSpotlight() {
   try {
     const res = await postJson({ action: "spotlight" }, { timeout: 12000 });
     const json = await res.json().catch(() => null);
@@ -344,6 +357,26 @@ export async function spotlight() {
 }
 
 export async function tmdbBatch(requests) {
+  // 批量接口仅缓存公共片目，按原顺序拼回命中项与新增项。
+  const keys = requests.map(r => r.path + "?" + JSON.stringify(r.query || {}));
+  const missing = new Map();
+  const hits = keys.map((key, i) => {
+    const data = cacheGet(key);
+    if (!data) missing.set(key, requests[i]);
+    return data;
+  });
+  if (!missing.size) return hits.map(data => ({ok:true, data}));
+  const fresh = await fetchBatch([...missing.values()]);
+  const results = new Map();
+  [...missing.keys()].forEach((key, i) => {
+    const row = fresh[i];
+    results.set(key, row);
+    if (row?.ok && row.data && JSON.stringify(row.data).length < 24000) cacheSet(key, row.data);
+  });
+  return keys.map((key,i) => hits[i] ? {ok:true, data:hits[i]} : results.get(key));
+}
+
+async function fetchBatch(requests) {
   const token = getToken();
   let res;
   try {

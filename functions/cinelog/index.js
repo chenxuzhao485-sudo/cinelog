@@ -368,7 +368,18 @@ function httpsGet(ip, hostname, pathWithQuery, headers) {
 }
 
 /** 真正请求 TMDB：先走备用域名，失败再走「DoH 解析 + 按 IP 连接」 */
+// 仅限制当前热实例的上游未命中请求。实例重启会重置，不是账单硬上限。
+let trafficDay = "", trafficCount = 0;
+const pendingMovies = new Map();
 async function fetchTmdb(restPath, query) {
+  const key = JSON.stringify([restPath, query]);
+  if (pendingMovies.has(key)) return pendingMovies.get(key);
+  const task = loadMovie(restPath, query).finally(() => pendingMovies.delete(key));
+  pendingMovies.set(key, task);
+  return task;
+}
+
+async function loadMovie(restPath, query) {
   const key = String(process.env.TMDB_KEY || "").trim();
   if (!key) throw new Error("服务端还没配置 TMDB Key（环境变量 TMDB_KEY）");
   if (!/^\/3\/[A-Za-z0-9._\-/]*$/.test(restPath)) throw new Error("非法的接口路径");
@@ -386,6 +397,13 @@ async function fetchTmdb(restPath, query) {
 
   const cached = cacheGet(cacheKey);
   if (cached) return { status: cached.status, body: cached.body };
+  const day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  if (day !== trafficDay) { trafficDay = day; trafficCount = 0; }
+  const limit = Number(process.env.TMDB_DAILY_PER_INSTANCE || 3000);
+  if (limit > 0 && trafficCount >= limit) {
+    return { status: 429, body: JSON.stringify({status_message:"今日新片查询已达上限，请稍后再试"}) };
+  }
+  trafficCount++;
 
   let status = 0;
   let text = "";

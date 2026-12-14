@@ -22,6 +22,7 @@ import { openPrivacy } from "./privacy.js";
 import { galaxyOf, isAnimeEntry, kindLabel } from "./kind.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
+import { preview, choose, preferences } from "./welcome.js";
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
@@ -146,6 +147,12 @@ async function startShared() {
     }
   })();
 
+  const user = api.getUser();
+  engine.preferences = preferences(user) || [];
+  if (!store.all().length && !preferences(user)) {
+    engine.preferences = await choose(user) || [];
+    clearFeedCache();
+  }
   await bootData();
   syncing.catch(() => {});
 
@@ -171,13 +178,6 @@ async function startShared() {
     }, 150);
   }
 
-  // 空闲时预取下一批，滑动时就不用等
-  const warm = () => {
-    if (app.feed.loading) return;
-    refreshFeed(false);
-  };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(warm, { timeout: 4000 });
-  else setTimeout(warm, 3000);
 }
 
 async function bootData() {
@@ -210,7 +210,7 @@ async function bootData() {
 }
 
 /* ---------- 刷片缓存（多级）：内存 → localStorage 多批 → 网络 ---------- */
-const FEED_CACHE_KEY = "cinelog.feed.v2";
+const feedKey = () => "cinelog.feed.v3:" + api.getUser();
 const FEED_CACHE_BATCHES = 4; // 最多记住最近 4 批，约 32 张
 const FEED_CACHE_TTL = 24 * 3600 * 1000;
 
@@ -220,7 +220,7 @@ let feedCacheMem = null;
 function readFeedCacheAll() {
   if (feedCacheMem) return feedCacheMem;
   try {
-    const raw = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
+    const raw = JSON.parse(localStorage.getItem(feedKey()) || "null");
     if (!raw || !Array.isArray(raw.batches)) return null;
     if (Date.now() - (raw.at || 0) > FEED_CACHE_TTL) return null;
     feedCacheMem = raw;
@@ -233,7 +233,7 @@ function readFeedCacheAll() {
 function writeFeedCache(next) {
   feedCacheMem = next;
   try {
-    localStorage.setItem(FEED_CACHE_KEY, JSON.stringify(next));
+    localStorage.setItem(feedKey(), JSON.stringify(next));
   } catch {
     /* 存不下就算了 */
   }
@@ -254,7 +254,7 @@ function pushFeedCache(cards) {
 function clearFeedCache() {
   feedCacheMem = null;
   try {
-    localStorage.removeItem(FEED_CACHE_KEY);
+    localStorage.removeItem(feedKey());
   } catch {
     /* ignore */
   }
@@ -1509,6 +1509,7 @@ function settingsHtml() {
 <div class="settings">
   <div>
     <h2>设置</h2>
+    <button id="changeTaste" class="btn btn--small" type="button">调整推荐口味</button>
   </div>
 
   <div class="field">
@@ -1619,6 +1620,14 @@ function openSettings() {
 
 function wireSettings() {
   const box = qs(".modal__box");
+  qs("#changeTaste", box).onclick = async () => {
+    closeModal();
+    const picks = await choose(api.getUser());
+    if (!picks) return;
+    engine.preferences = picks;
+    setView("feed");
+    refreshFeed(true, { force: true });
+  };
 
   qs("#btnSyncNow", box).addEventListener("click", async () => {
     closeModal();
@@ -1753,6 +1762,7 @@ function wireGate() {
 
   // 背景：随机热门海报绕成环，缓慢旋转
   mountPosterRing(qs("#gateRing"));
+  qs("#tryLocal").onclick = preview;
 
   const switchBtn = qs("#gateSwitch");
   const inviteInput = qs("#gateInvite");
@@ -1830,9 +1840,7 @@ function wireGate() {
 
 function logout() {
   api.clearToken();
-  store.load("");
-  closeModal();
-  showGate("已退出登录");
+  location.reload();
 }
 
 
@@ -2062,7 +2070,7 @@ function bindEvents() {
       closeModal();
       return;
     }
-    if (app.view !== "feed" || isModalOpen()) return;
+    if (app.view !== "feed" || isModalOpen() || document.querySelector("dialog[open]")) return;
     const scroller = qs("#feedScroller");
     if (!scroller) return;
     const cards = qsa(".feed-card", qs("#feedTrack"));

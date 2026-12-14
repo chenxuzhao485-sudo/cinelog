@@ -718,31 +718,26 @@ async function handleLogin(body) {
   const envAccounts = loadAccounts();
   const seeded = envAccounts[uid];
   let passOk = false;
+  let accountDb = null;
 
   if (seeded) {
     passOk = safeEqual(password, seeded);
   } else {
     try {
-      const db = await readDb();
-      const rec = db.accounts[uid];
+      accountDb = await readDb();
+      const rec = accountDb.accounts[uid];
       if (rec) passOk = checkHashed(password, rec);
     } catch {
-      passOk = false;
+      return fail(503, "账号服务暂时不可用，请稍后再试");
     }
   }
 
   if (!passOk) return fail(401, "用户名或口令不对");
 
   const exp = Date.now() + TOKEN_TTL_MS;
-  let role = "guest";
-  let quota = { count: 0, limit: GUEST_LIMIT };
-  try {
-    const db = await readDb();
-    role = roleOfUser(uid, db);
-    quota = quotaOf(uid, db, role);
-  } catch {
-    /* 读不到就按普通用户处理 */
-  }
+  // 预设账号无需等待片库；客户端进入后由 pull 刷新角色与收藏数。
+  const role = roleOfUser(uid, accountDb);
+  const quota = quotaOf(uid, accountDb, role);
   return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, role, quota });
 }
 

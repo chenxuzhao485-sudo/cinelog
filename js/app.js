@@ -22,7 +22,10 @@ import { openPrivacy } from "./privacy.js";
 import { galaxyOf, isAnimeEntry, kindLabel } from "./kind.js";
 import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
-import { preview, choose, preferences } from "./welcome.js";
+import { preview, choose, preferences, preferenceNames } from "./welcome.js";
+import { storage } from "./util.js";
+const optionKey = name => "cinelog.option:" + api.getUser() + ":" + name;
+const option = (name, fallback) => storage.get(optionKey(name), fallback);
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
@@ -453,6 +456,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
 /** 把一批卡片画进 DOM（实时取到和预取取到都走这里） */
 /** 滑得越快，预取越多：连续两批在 4 秒内被消费掉，就把队列加到 4 批 */
 function prefetchTarget() {
+  if (option("saveData", false)) return 0;
   try {
     const conn = navigator.connection || {};
     if (conn.saveData) return 0;
@@ -1392,6 +1396,7 @@ async function ensureTaste() {
     app.taste.genreName = { ...app.genreName };
     app.taste.graph.genreName = app.taste.genreName;
   }
+  app.taste.graph.autoRotate = option("rotate", true);
   app.taste.graph.resize();
   app.taste.graph.rebuild();
   app.taste.graph.setBackground(posterPool());
@@ -1506,36 +1511,38 @@ function settingsHtml() {
   const counts = store.counts();
   const loggedIn = Boolean(api.getToken()) && Boolean(api.getUser());
   return `
-<div class="settings">
-  <div>
-    <h2>设置</h2>
-    <button id="changeTaste" class="btn btn--small" type="button">调整推荐口味</button>
-  </div>
-
-  <div class="field">
-    <label>登录状态</label>
-    <div class="hint">${loggedIn ? `已登录：<b>${escapeHtmlText(api.getUser() || "")}</b>（退出后需要重新登录）` : "未登录"}</div>
-    <div class="hint" style="margin-top:6px">${roleLine()}</div>
-  </div>
-
-  ${api.getRole() === "admin" ? '<div class="row"><button class="btn btn--small" id="btnUserList" type="button">看谁注册了</button></div>' : ""}
-
+<div class="settings prefs">
+  <div class="pref-line"><h2>设置</h2><button class="btn btn--small" id="prefInfo">关于影迹</button></div>
+  <section>
+    <div class="pref-line"><strong>${loggedIn ? escapeHtmlText(api.getUser()) : "未登录"}</strong>
+      <button class="btn btn--small" id="btnLogout" type="button">退出登录</button></div>
+    <div class="hint">${roleLine()}</div>
+    ${api.getRole() === "admin" ? '<button class="btn btn--small" id="btnUserList" type="button">注册用户</button>' : ""}
+  </section>
+  <section>
+    <div class="pref-line"><div><strong>推荐口味</strong><div class="hint">${preferenceNames(api.getUser()) || "根据看片记录推荐"}</div></div>
+    <button id="changeTaste" class="btn btn--small" type="button">重选类别</button></div>
+    <label class="pref-line"><span>省流量模式<small>关闭下一批推荐的后台预取</small></span><input type="checkbox" role="switch" data-option="saveData" ${option("saveData",false) ? "checked" : ""}></label>
+    <label class="pref-line"><span>影谱自动旋转<small>关闭后仍可拖动星系</small></span><input type="checkbox" role="switch" data-option="rotate" ${option("rotate",true) ? "checked" : ""}></label>
+  </section>
+  <section>
+  <div class="pref-line"><strong>云端同步</strong><span class="hint" id="prefSync" role="status">${syncLabel(qs("#syncDot")?.dataset.s)}</span></div>
   <div class="row">
-    <button class="btn btn--small" id="btnSyncNow" type="button">立即同步</button>
-    <button class="btn btn--small" id="btnSyncPush" type="button">把本机数据上传</button>
-    <button class="btn btn--small btn--danger" id="btnLogout" type="button">退出登录</button>
+    <button class="btn btn--small" id="btnSyncNow" type="button">从云端合并</button>
+    <button class="btn btn--small" id="btnSyncPush" type="button">上传本机片库</button>
   </div>
-
-  <div class="divider"></div>
-
-  <h3>数据</h3>
+  </section>
+  <section>
+  <strong>我的片库</strong>
   <p class="hint">当前：看过 ${counts.watched} · 想看 ${counts.wish} · 跳过 ${counts.skipped}</p>
   <div class="row">
     <button class="btn btn--small" id="btnExport" type="button">导出 JSON</button>
     <button class="btn btn--small" id="btnImport" type="button">导入 JSON</button>
-    <button class="btn btn--small" id="btnClearSkipped" type="button">清空「没兴趣」</button>
-    <button class="btn btn--small btn--danger" id="btnClearAll" type="button">清空片库</button>
   </div>
+  <details><summary>清理记录</summary><div class="row">
+    <button class="btn btn--small" id="btnClearSkipped" type="button">清空跳过记录</button>
+    <button class="btn btn--small btn--danger" id="btnClearAll" type="button">清空片库</button>
+  </div></details></section>
   <input id="importFile" type="file" accept="application/json,.json" hidden />
 
   <p class="hint" style="margin-top:18px;text-align:center">
@@ -1620,6 +1627,16 @@ function openSettings() {
 
 function wireSettings() {
   const box = qs(".modal__box");
+  qs("#prefInfo", box).onclick = openPrivacy;
+  qs("#btnUserList", box)?.addEventListener("click", openUserList);
+  for (const toggle of qsa("[data-option]", box)) toggle.onchange = () => {
+    const name = toggle.dataset.option;
+    if (!storage.set(optionKey(name), toggle.checked)) {
+      toggle.checked = !toggle.checked;
+      return toast("浏览器未能保存设置", "err");
+    }
+    if (name === "rotate" && app.taste.graph) app.taste.graph.autoRotate = toggle.checked;
+  };
   qs("#changeTaste", box).onclick = async () => {
     closeModal();
     const picks = await choose(api.getUser());
@@ -1636,8 +1653,8 @@ function wireSettings() {
 
   qs("#btnSyncPush", box).addEventListener("click", async () => {
     closeModal();
-    await pushNow();
-    toast("已上传", "ok");
+    if (await pushNow()) toast("已上传", "ok");
+    else toast("未完成上传，请检查同步状态后重试", "err");
   });
 
   qs("#btnLogout", box).addEventListener("click", () => {
@@ -1650,13 +1667,14 @@ function wireSettings() {
   qs("#importFile", box).addEventListener("change", (e) => importJson(e.target.files?.[0]));
 
   qs("#btnClearSkipped", box).addEventListener("click", () => {
+    if (!confirm("清空当前账号的跳过记录？这些影片可能再次出现。")) return;
     const n = store.clearSkipped();
     toast(n ? `已清除 ${n} 条` : "没有可清除的", n ? "ok" : "info");
     closeModal();
   });
 
   qs("#btnClearAll", box).addEventListener("click", () => {
-    if (!confirm("清空所有片库数据？所有人的片库都会被清空，且不可撤销。")) return;
+    if (!confirm("清空当前账号的全部片库记录？此操作会同步到其他设备，建议先导出备份。")) return;
     store.clearAll();
     engine.reset();
     toast("已清空");
@@ -1666,7 +1684,10 @@ function wireSettings() {
 }
 /* ============================ 共享同步 ============================ */
 
+const syncLabel = state => ({ok:"同步成功",busy:"同步中…",err:"同步失败",pending:"等待上传"})[state] || "尚未同步";
 function setSyncState(state) {
+  const label = qs("#prefSync");
+  if (label) label.textContent = syncLabel(state);
   const dot = qs("#syncDot");
   if (dot) dot.dataset.s = state;
 }
@@ -1679,6 +1700,7 @@ function schedulePush() {
   if (applyingRemote || pushing) return;
   if (!api.getToken()) return;
   clearTimeout(pushTimer);
+  setSyncState("pending");
   pushTimer = setTimeout(pushNow, 2500);
 }
 
@@ -1702,6 +1724,7 @@ async function pushNow() {
     setSyncState("ok");
     if (app.view === "library") renderLibrary();
     updateFeedHint();
+    return true;
   } catch (err) {
     applyingRemote = false;
     setSyncState("err");
@@ -1787,6 +1810,7 @@ function wireGate() {
   // 落地页：中间介绍 + 底部「立即登录 / 注册」，点按钮才展开表单
   const hero = qs("#gateHero");
   const showForm = (next) => {
+    if (qs("#gateSubmit").disabled) return;
     mode = next;
     applyMode();
     if (hero) hero.hidden = true;
@@ -1813,7 +1837,15 @@ function wireGate() {
       if (err) err.textContent = "用户名和口令都要填";
       return;
     }
-    if (btn) btn.disabled = true;
+    if (btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = mode === "register" ? "正在创建账号…" : "正在登录…";
+    switchBtn.disabled = true;
+    const slow = setTimeout(() => {
+      btn.textContent = "连接较慢，请稍候…";
+    }, 3000);
     if (err) err.textContent = "";
     try {
       if (mode === "register") {
@@ -1833,7 +1865,11 @@ function wireGate() {
     } catch (e) {
       if (err) err.textContent = e.message || (mode === "register" ? "创建失败" : "登录失败");
     } finally {
-      if (btn) btn.disabled = false;
+      clearTimeout(slow);
+      btn.textContent = label;
+      btn.removeAttribute("aria-busy");
+      btn.disabled = false;
+      switchBtn.disabled = false;
     }
   });
 }
@@ -1913,7 +1949,6 @@ function bindEvents() {
   }
   qs("#btnSettings").addEventListener("click", () => openSettings());
   qs("#roleBadge")?.addEventListener("click", () => openSettings());
-  qs("#btnUserList")?.addEventListener("click", openUserList);
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
 
   qs("#tasteSearch")?.addEventListener("click", () => setView("search"));

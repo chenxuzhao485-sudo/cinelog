@@ -761,6 +761,22 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 
 /* ---------- 设置 ---------- */
 .settings { padding: 22px; display: grid; gap: 18px; }
+.modal__box:has(.prefs) { width:min(540px,100%); }
+.settings.prefs { gap:12px; background:linear-gradient(145deg,#1b2130,#101116 45%); }
+.prefs section { display:grid; gap:12px; padding:16px; border:1px solid #ffffff14; border-radius:16px; background:#ffffff06; }
+.prefs .pref-line { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; overflow-wrap:anywhere; }
+.prefs .pref-line .btn { flex-shrink:0; }
+.prefs .hint, .prefs small { display:block; margin:0; color:#acb4c6; font-size:12px; line-height:1.6; }
+.prefs label.pref-line { border-top:1px solid #ffffff12; padding-top:12px; cursor:pointer; }
+.prefs input[role=switch] { appearance:none; flex:0 0 42px; width:42px; height:24px; padding:3px; background:#474b57; border:none; border-radius:14px; cursor:pointer; }
+.prefs input[role=switch]::before { content:""; display:block; width:18px; height:18px; background:white; border-radius:50%; transition:transform .15s; }
+.prefs input[role=switch]:checked { background:#607efa; }
+.prefs input[role=switch]:checked::before { transform:translateX(18px); }
+.prefs .row { flex-wrap:wrap; }
+.prefs summary { cursor:pointer; font-size:13px; color:#f6a3aa; padding:6px 0; }
+.prefs details[open] summary { margin-bottom:8px; }
+.sync-dot[data-s="pending"] { background:var(--orange); }
+@media(max-width:540px) { .settings.prefs { padding:14px; } .prefs section { padding:12px; } }
 .settings h2 { font-size: 19px; margin: 0; }
 .settings h3 { font-size: 14px; color: var(--muted); margin: 4px 0 0; }
 .field { display: grid; gap: 7px; }
@@ -850,7 +866,8 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 
 /* ============================ 登录门 ============================ */
 
-body.is-gated > :not(.gate):not(.toasts) { display: none !important; }
+/* 免登录试刷的口味选择和影片弹窗也挂在 body 下。 */
+body.is-gated > :not(.gate):not(.toasts):not(dialog.pick) { display: none !important; }
 
 .gate {
   position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; z-index: 60;

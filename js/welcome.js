@@ -5,6 +5,7 @@ import { img } from "./tmdb.js";
 const genres = [[878,"科幻"],[9648,"悬疑"],[35,"喜剧"],[28,"动作"],[10749,"爱情"],[16,"动画"],
   [80,"犯罪"],[18,"剧情"],[27,"恐怖"],[14,"奇幻"],[99,"纪录片"],[10751,"家庭"]];
 const prefKey = user => "cinelog.picks.v1:" + user;
+export const preferenceNames = user => genres.filter(([id]) => preferences(user)?.includes(id)).map(([,name]) => name).join(" · ");
 const visitor = "@local";
 const savedKey = "cinelog.preview.wish";
 export function preferences(user) {

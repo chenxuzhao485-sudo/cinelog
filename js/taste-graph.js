@@ -9,7 +9,7 @@
  *   - 按 z 排序后再画，近的盖住远的
  */
 
-import { sky, spark } from "./starlight.js";
+import { sky, spark, hues } from "./starlight.js";
 const TAU = Math.PI * 2;
 
 /** 两个矩形是否相交（标签避让用） */
@@ -103,6 +103,7 @@ export class TasteGraph {
     this.nodes = [];
     this.edges = [];
     this.selected = null;
+    this.colors = hues;
     this.hovered = null;
     this.onSelect = null; // (id|null) => void
 
@@ -502,7 +503,12 @@ export class TasteGraph {
     return 4.5 + Math.sqrt(node.weight / this.maxWeight) * 15;
   }
 
+  screenRadius(node,p) {
+    return (this.width < 640 ? .78 : 1) * (6 + this.radiusOf(node)*1.25) * Math.max(.8, Math.min(1.55,p.scale));
+  }
+
   draw() {
+    this.labelHits = [];
     const ctx = this.ctx;
     if (!ctx) return;
     sky(this);
@@ -555,7 +561,7 @@ export class TasteGraph {
       const p = projected.get(node.id);
       const dim = focus && node.id !== focus && !neighbors.has(node.id);
       const fog=fogOf(p.depth);
-      const r=this.radiusOf(node)*p.scale;
+      const r=this.screenRadius(node,p);
       ctx.save();
       ctx.globalCompositeOperation="lighter";
       spark(ctx,node.kind,p.x,p.y,r*(1+.045*Math.sin(time*1.45+node.weight)),dim ? .19 : fog);
@@ -573,23 +579,61 @@ export class TasteGraph {
         ctx.stroke();
       }
 
-      // 标签只给"重要的"：焦点、邻居、以及权重靠前的大节点，其余留白
-      const important = node.id === focus || neighbors.has(node.id);
-      const big = r > 5 && (node.weight >= this.maxWeight * 0.35 ||
-        this.nodes.find(n => n.cluster === node.cluster) === node);
-      if (important || (big && placed.length < 18)) {
-        const size = Math.max(12, Math.min(15, r * 1.15));
-        ctx.font = `500 ${size}px "Segoe UI", "PingFang SC", system-ui, sans-serif`;
-        const width = ctx.measureText(node.label).width;
-        const ly = p.y + r + size * 1.15;
-        const rect = { x: p.x - width / 2, y: ly - size, w: width, h: size * 1.4 };
-        if (node.id === focus || !overlapsAny(rect, placed)) {
-          placed.push(rect);
-          ctx.lineWidth = 3;
-          ctx.strokeStyle = "rgba(6,8,12,0.75)";
-          ctx.strokeText(node.label, p.x, ly);
-          ctx.fillStyle = dim ? "rgba(233,237,246,0.3)" : "rgba(240,244,252,0.95)";
-          ctx.fillText(node.label, p.x, ly);
+    }
+
+    const mobile = this.width < 640;
+    const top = this.width < 1000 ? 114 : 70;
+    const bottom = this.height - 42;
+    const groups = [];
+    const badge = (text,x,y,node=null) => {
+      const size = (mobile ? 14 : 16) + (node ? 0 : 3);
+      ctx.font = "bold "+size+"px Microsoft YaHei, sans-serif";
+      const w = Math.ceil(ctx.measureText(text).width)+28, h = size+(node ? 10 : 16);
+      const rect = {x:x-w/2,y:y-h/2,w,h};
+      if (rect.x<4 || rect.x+w>this.width-4 || rect.y<top || rect.y+h>bottom || overlapsAny(rect,placed)) return false;
+      placed.push(rect);
+      ctx.beginPath();
+      ctx.roundRect(rect.x,rect.y,w,h,h/2);
+      ctx.fillStyle = node ? "rgba(4,10,24,.8)" : "#122239ee";
+      ctx.fill();
+      ctx.strokeStyle = node ? "#ffffff32" : "#bddaffaa";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (node) {
+        this.labelHits.push({...rect,node});
+        ctx.fillStyle = "rgb("+hues[node.kind]+")";
+        ctx.beginPath();
+        ctx.arc(rect.x+10,y,3.5,0,TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#fff";
+      ctx.fillText(text,x+(node?4:0),y);
+      return true;
+    };
+    for (const g of this.galaxies || []) {
+      const nodes = this.nodes.filter(n => {
+        const p=projected.get(n.id);
+        return n.cluster===g.key && p.x>=0 && p.x<this.width && p.y>=0 && p.y<this.height;
+      });
+      if (!nodes.length) continue;
+      const points=nodes.map(n=>projected.get(n.id));
+      const x=Math.max(78,Math.min(this.width-78,points.reduce((a,p)=>a+p.x,0)/points.length));
+      const y=Math.min(bottom-20,Math.max(top+20,Math.min(...points.map(p=>p.y))-52));
+      for (const dy of [0,42,-42,84,-84]) {
+        if (badge(g.label+" · "+g.count+" 部",x,y+dy)) break;
+      }
+      const score=n=>Number(n.id===this.selected)*10+Number(n.kind==="genre")*.45+n.weight/this.maxWeight;
+      groups.push(nodes.sort((a,b)=>score(b)-score(a)));
+    }
+    const limit = mobile ? 12 : 30;
+    for (let i=0; i<Math.max(0,...groups.map(g=>g.length)) && this.labelHits.length<limit; i++) {
+      for (const group of groups) {
+        const node=group[i];
+        if (!node) continue;
+        const p=projected.get(node.id);
+        const d=this.screenRadius(node,p)*.65+15;
+        for (const dy of [d,-d]) {
+          if (badge(node.label,p.x,p.y+dy,node)) break;
         }
       }
     }
@@ -701,11 +745,13 @@ export class TasteGraph {
     const rect = this.canvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
+    const label = this.labelHits?.find(b => x>=b.x && x<=b.x+b.w && y>=b.y && y<=b.y+b.h);
+    if (label) return label.node;
     let best = null;
     let bestDist = Infinity;
     for (const node of this.nodes) {
       const p = this.project(node);
-      const r = this.radiusOf(node) * p.scale + 6;
+      const r = Math.max(15,this.screenRadius(node,p)*.7);
       const d = Math.hypot(p.x - x, p.y - y);
       if (d <= r && d < bestDist) {
         best = node;

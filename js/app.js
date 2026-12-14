@@ -1377,7 +1377,16 @@ function paintTasteLegend() {
   if (!graph) return;
   const open = (graph.galaxies || []).map((g) => `${g.label} ${g.count}`);
   const locked = (graph.locked || []).map((g) => `${g.label} ${g.have}/${g.need}`);
-  box.textContent = [...open, ...locked].join(" · ");
+  box.replaceChildren();
+  const names = {genre:"类型",country:"地区",decade:"年代",brand:"系列",tag:"番剧标签"};
+  for (const [kind,name] of Object.entries(names)) {
+    if (!graph.nodes.some(n=>n.kind===kind)) continue;
+    const dot = document.createElement("span");
+    dot.style.color = "rgb("+graph.colors[kind]+")";
+    dot.textContent = "●";
+    box.append(dot, " "+name+"　");
+  }
+  if (locked.length) box.append(document.createElement("br"),locked.join(" · "));
   const empty = qs("#tasteEmpty");
   empty.hidden = graph.nodes.length > 0;
   if (!empty.hidden) {

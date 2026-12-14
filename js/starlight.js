@@ -1,6 +1,6 @@
 // 缓存三层星云和星核贴图。旋转时只移动图层，避免每帧重画上万颗尘埃。
 const tau = Math.PI * 2;
-const hues = {genre:"255,119,85",country:"106,199,255",decade:"255,191,129",brand:"177,156,255",tag:"104,238,230"};
+export const hues = {genre:"255,119,85",country:"106,199,255",decade:"255,220,102",brand:"177,156,255",tag:"104,238,230"};
 function rng(seed) {
   return () => ((seed = (Math.imul(seed,1664525)+1013904223)>>>0) / 4294967296);
 }
@@ -36,7 +36,7 @@ function field(w,h,layer) {
         const y=.53-.2*Math.sin(u)+.081*Math.sin(u*1.43+phase)
           +.018*Math.cos(29*x+phase)+(rand()+rand()+rand()-1.5)*spread;
         const rgb=x+.13*(rand()-.5)<.5?"255,109,80":"108,183,255";
-        const r=.42+rand()**6*2;
+        const r=.64+rand()**6*2.8;
         if(r>1.3) glow(c,x*w,y*h,4*r,rgb,.26);
         c.fillStyle="rgba("+rgb+","+(rand()*.46)+")";
         c.fillRect(x*w,y*h,r,r);
@@ -48,7 +48,7 @@ function field(w,h,layer) {
     const x=rand(), noise=rand()+rand()+rand()-1.5;
     const y=rand()<.35?rand():.53-.2*Math.sin(5.3*x-2.8)+noise*.245;
     const color = x+.28*(rand()-.5)<.49 ? "255,144,108":"134,206,255";
-    const r=.22+rand()**5*[1.05,2.1,9][layer];
+    const r=.36+rand()**5*[1.42,3.1,12][layer];
     const a=(.1+rand()**2*.67)*(layer===2?.26:1);
     if(r>1.1) glow(c,x*w,y*h,r*4,color,a*.65);
     c.fillStyle="rgba("+color+","+a+")";

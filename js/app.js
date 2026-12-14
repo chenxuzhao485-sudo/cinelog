@@ -24,7 +24,7 @@ import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
 import { preview, choose, preferences, preferenceNames } from "./welcome.js";
 import { storage } from "./util.js";
-import { noteSeen, useViewer } from "./impressions.js";
+import { noteSeen, seenRecently, useViewer } from "./impressions.js";
 const optionKey = name => "cinelog.option:" + api.getUser() + ":" + name;
 const option = (name, fallback) => storage.get(optionKey(name), fallback);
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
@@ -138,6 +138,7 @@ async function startShared() {
         applyingRemote = true;
         store.merge(remote);
         applyingRemote = false;
+        reconcileFeed();
         if (app.view === "library") renderLibrary();
         updateFeedHint();
       }
@@ -155,6 +156,11 @@ async function startShared() {
 
   const user = api.getUser();
   engine.preferences = preferences(user) || [];
+  if (!store.all().length) {
+    qs("#feedTrack").innerHTML = '<p class="status">正在同步片库，排除已看作品…</p>';
+    await syncing;
+    if (!api.getToken()) return;
+  }
   if (!store.all().length && !preferences(user)) {
     engine.preferences = await choose(user) || [];
     clearFeedCache();
@@ -216,7 +222,7 @@ async function bootData() {
 }
 
 /* ---------- 刷片缓存（多级）：内存 → localStorage 多批 → 网络 ---------- */
-const feedKey = () => "cinelog.feed.v4:" + api.getUser();
+const feedKey = () => "cinelog.feed.v5:" + api.getUser() + ":" + engine.kind;
 const FEED_CACHE_BATCHES = 4; // 最多记住最近 4 批，约 32 张
 const FEED_CACHE_TTL = 24 * 3600 * 1000;
 
@@ -308,9 +314,42 @@ function watchCards(track) {
   for (const el of qsa(".feed-card:not([data-exposed])",track)) exposureObserver.observe(el);
 }
 
+function inLibrary(key) {
+  return store.has(key) || Boolean(store.state.removed?.[key]);
+}
+
+function freshCards(cards, used = new Set(app.feed.cards.map(c => c.item.key))) {
+  return (cards || []).filter(c => {
+    const key = c?.item?.key;
+    if (!key || used.has(key) || inLibrary(key) || seenRecently(key)) return false;
+    used.add(key);
+    return true;
+  });
+}
+
+function reconcileFeed() {
+  const before = app.feed.cards.length;
+  if (!before) return;
+  const track = qs("#feedTrack");
+  for (const el of qsa(".feed-card", track)) {
+    if (!inLibrary(el.dataset.key)) continue;
+    exposureObserver?.unobserve(el);
+    el.remove();
+  }
+  app.feed.cards = app.feed.cards.filter(c => !inLibrary(c.item.key));
+  const used = new Set(app.feed.cards.map(c => c.item.key));
+  app.feed.pending = app.feed.pending.map(batch => freshCards(batch,used)).filter(b => b.length);
+  if (app.feed.cards.length < before && app.feed.cards.length < 4 && !app.feed.loading) {
+    app.feed.exhausted = false;
+    consumeFeed();
+  }
+}
+
 function paintCachedFeed() {
-  const cached = readFeedCache();
-  if (!cached) return false;
+  const used = new Set();
+  const batches = [readFeedCache(), ...readPendingCache()].map(b => freshCards(b,used)).filter(b => b.length);
+  if (!batches.length) return false;
+  const cached = batches.shift();
   const track = qs("#feedTrack");
   if (!track) return false;
   track.innerHTML = cached
@@ -319,9 +358,9 @@ function paintCachedFeed() {
   app.feed.cards = cached.slice();
   watchCards(track);
   // 预取队列也一起恢复（看一批、缓存两批）
-  app.feed.pending = readPendingCache();
+  app.feed.pending = batches;
   // 让引擎知道这批已经露过面，下一批不会重复
-  engine.markShown?.(cached.map((card) => card.item.key));
+  engine.markShown([...used]);
   for (const el of qsa(".feed-card", track)) {
     paintCardState(el, store.get(el.dataset.key)?.status || "");
   }
@@ -409,6 +448,7 @@ async function refreshFeed(initial = false, { force = false } = {}) {
 
   if (initial) {
     engine.reset();
+    app.feed.pending = [];
     app.feed.cards = [];
     app.feed.done.clear();
     // 有缓存就先留着缓存卡片，别把它盖成一片空白
@@ -426,7 +466,11 @@ async function refreshFeed(initial = false, { force = false } = {}) {
   }
 
   try {
-    const cards = await engine.fill(8, { quick: true });
+    const batch = await engine.fill(8, { quick: true });
+    let cards = freshCards(batch);
+    if (batch.length && !cards.length && gen === feedGen && !engine.busy) {
+      cards = freshCards(await engine.fill(8, {quick:true}));
+    }
     if (gen !== feedGen) return; // 期间又切了范围 / 点了换一批
     if (initial) {
       track.innerHTML = "";
@@ -563,7 +607,7 @@ function observeSentinel() {
 
   // 必须先离开视野再重新进入才触发下一次，否则加载完立刻又命中，
   // 会出现"连着刷两批"
-  let armed = false;
+  let armed = app.feed.cards.length > 0 && app.feed.cards.length < 5;
   app.feed.observer = new IntersectionObserver(
     (entries) => {
       const hit = entries.some((e) => e.isIntersecting);
@@ -583,8 +627,9 @@ function observeSentinel() {
 
 /** 取下一批：优先用预取的，没有再走网络 */
 function consumeFeed() {
-  const next = app.feed.pending?.shift();
-  if (next) {
+  while (app.feed.pending.length) {
+    const next = freshCards(app.feed.pending.shift());
+    if (!next.length) continue;
     renderFeedBatch(next);
     prefetchFeed();
     return;
@@ -602,9 +647,12 @@ function prefetchFeed() {
   if (target === 0) return;
   if ((app.feed.pending?.length || 0) >= target) return;
   prefetching = true;
+  const generation = feedGen;
   engine
     .fill(8, { quick: true })
     .then((cards) => {
+      if (generation !== feedGen) return;
+      cards = freshCards(cards);
       if (!cards.length) return;
       app.feed.pending = [...(app.feed.pending || []), cards];
       saveFeedCache(null, app.feed.pending);
@@ -1415,7 +1463,6 @@ async function ensureTaste() {
     app.taste.graph = new TasteGraph(canvas, {
       store,
       genreName: app.taste.genreName,
-      bgRoot: qs("#tasteBg"),
     });
     app.taste.graph.onSelect = (id) => {
       paintTasteHint();
@@ -1428,7 +1475,6 @@ async function ensureTaste() {
   app.taste.graph.autoRotate = option("rotate", true);
   app.taste.graph.resize();
   app.taste.graph.rebuild();
-  app.taste.graph.setBackground(posterPool());
   paintTasteHint();
   backfillCountries();
 }
@@ -1488,14 +1534,6 @@ async function backfillCountries() {
       setTimeout(() => backfillCountries().catch(() => {}), 1200);
     }
   }
-}
-
-/** 海报池：优先看过的，不够就用想看的补 */
-function posterPool() {
-  const watched = store.watched().map((e) => e.poster).filter(Boolean);
-  const wish = store.byStatus("wish").map((e) => e.poster).filter(Boolean);
-  const all = [...watched, ...wish].map((p) => img.poster(p, "w185"));
-  return all.slice(0, 60);
 }
 
 function paintTasteHint() {
@@ -1956,7 +1994,6 @@ function bindStore() {
         if (!graph) return;
         graph.genreName = { ...app.genreName };
         graph.rebuild();
-        graph.setBackground(posterPool());
         graph.draw();
         paintTasteHint();
       }, 700);

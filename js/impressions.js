@@ -4,15 +4,18 @@
  * 每次都排在最前面，就等于把整批推荐堵住了。
  */
 
-const KEY = "cinelog.seen.v1";
+let KEY = "cinelog.seen.v2";
 const MAX_ENTRIES = 600;
 const TTL = 14 * 24 * 3600 * 1000; // 14 天后忘记
 
 let map = {};
-try {
-  map = JSON.parse(localStorage.getItem(KEY) || "{}") || {};
-} catch {
-  map = {};
+export function useViewer(user) {
+  const key = "cinelog.seen.v2:" + user;
+  if (key === KEY) return;
+  clearTimeout(timer);
+  KEY = key;
+  try { map = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; }
+  catch { map = {}; }
 }
 
 let timer = 0;
@@ -36,7 +39,7 @@ function persist() {
 export function noteSeen(key) {
   if (!key) return;
   const now = Date.now();
-  map[key] = { c: (map[key]?.c || 0) + 1, t: now };
+  map[key] = { c: seenCount(key) + 1, t: now };
   persist();
 }
 

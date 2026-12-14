@@ -39,7 +39,12 @@ export const EXPLORE = {
 /** 单条记录的权重：高评分更重，收藏加成，想看只算半个信号 */
 export function entryWeight(entry) {
   const rating = Number(entry?.rating) || 0;
-  const base = rating > 0 ? 0.4 + rating / 12 : 1.0; // 10 分 → 1.23
+  if (entry?.status === "skipped") return -0.75;
+  // 0 表示未评分。小数评分在相邻档位之间插值。
+  const weights = [0.65,-2,-1.5,-1,-0.6,0,0.3,0.8,1.3,1.65,2];
+  const r = rating > 0 ? Math.max(1, Math.min(10, rating)) : 0;
+  const base = weights[Math.floor(r)] + (r % 1) * (weights[Math.ceil(r)] - weights[Math.floor(r)]);
+  if (base <= 0) return base;
   const fav = entry?.favorite ? 1.3 : 1;
   const state = entry?.status === "watched" ? 1 : 0.5;
   return base * fav * state;
@@ -51,7 +56,7 @@ function add(map, key, delta) {
   map.set(k, (map.get(k) || 0) + delta);
 }
 
-export function buildTaste(entries, { kind = "all" } = {}) {
+export function buildTaste(entries, { kind = "all", now = Date.now() } = {}) {
   const taste = {
     genres: new Map(),
     keywords: new Map(),
@@ -60,11 +65,15 @@ export function buildTaste(entries, { kind = "all" } = {}) {
     decade: new Map(),
     dislike: new Map(), // 「跳过」的东西单独建一份负向画像
     samples: 0,
+    positive: 0,
+    negativeMass: 0,
     avgRating: 0,
   };
   let ratingSum = 0;
   let rated = 0;
 
+  const signals = [];
+  let mass = 0, recent = 0;
   for (const entry of entries || []) {
     const f = entry?.features;
     if (!f) continue;
@@ -72,14 +81,31 @@ export function buildTaste(entries, { kind = "all" } = {}) {
     // 按刷片范围过滤：电影只看电影样本，剧集只看剧集，动漫只看动画
     if (kind !== "all" && galaxyOf(entry) !== kind) continue;
 
-    // 跳过的不进正向画像，进负向画像
-    if (entry.status === "skipped") {
-      for (const id of f.genres || []) add(taste.dislike, `g:${id}`, 1);
-      for (const id of (f.keywords || []).slice(0, 8)) add(taste.dislike, `k:${id}`, 0.5);
-      for (const id of (f.director || []).slice(0, 4)) add(taste.dislike, `d:${id}`, 0.8);
-      continue;
+    if (entry.status !== "skipped") {
+      taste.samples++;
+      if (entry.rating > 0) { ratingSum += Number(entry.rating); rated++; }
     }
-    const w = entryWeight(entry);
+    const weight = entryWeight(entry);
+    // 后台补全资料也会改 updatedAt，不能据此推断最近看过。
+    const at = Number(entry.watchedAt || entry.addedAt);
+    const decay = at > 0 ? 2 ** (-Math.max(0,now-at) / (30*86400000)) : 0;
+    if (weight < 0) {
+      const strength = -weight * (0.6 + 0.4*decay);
+      taste.negativeMass += strength;
+      for (const [key,value] of vectorOf(f)) {
+        if (!key.startsWith("y:")) add(taste.dislike,key,strength*value);
+      }
+    } else if (weight > 0) {
+      signals.push({f,weight,decay});
+      mass += weight;
+      recent += weight * decay;
+      taste.positive++;
+    }
+  }
+  // 近期最多占四成。近期记录不足时平滑退回长期口味。
+  const mix = 0.4 * Math.min(1, recent / 4);
+  for (const {f,weight,decay} of signals) {
+    const w = weight * (1 - mix + mix * decay * mass / (recent || 1));
 
     for (const id of f.genres || []) add(taste.genres, id, w * FEATURE_WEIGHT.genres);
 
@@ -95,11 +121,6 @@ export function buildTaste(entries, { kind = "all" } = {}) {
     for (const id of f.director || []) add(taste.director, id, w * FEATURE_WEIGHT.director);
     if (f.decade) add(taste.decade, f.decade, w * FEATURE_WEIGHT.decade);
 
-    taste.samples += 1;
-    if (entry.rating > 0) {
-      ratingSum += entry.rating;
-      rated += 1;
-    }
   }
 
   taste.avgRating = rated ? Math.round((ratingSum / rated) * 10) / 10 : 0;
@@ -183,7 +204,7 @@ function finalScore(similarity, item, dislikeSim = 0) {
 export function dislikeSimilarity(vector, taste) {
   const dislike = taste?.dislike;
   if (!dislike || !dislike.size) return 0;
-  return cosine(vector, dislike);
+  return cosine(vector, dislike) * Math.min(1, (taste.negativeMass ?? 2) / 2);
 }
 
 /** 第一阶段：只有列表页的类型信息，用来粗筛候选 */

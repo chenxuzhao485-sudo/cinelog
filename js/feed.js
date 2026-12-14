@@ -15,6 +15,8 @@
 import {
   EXPLORE,
   buildTaste,
+  entryWeight,
+  tasteVector,
   dedupe,
   diverseSelect,
   explain,
@@ -25,8 +27,8 @@ import {
   topGenres,
 } from "./reco.js";
 import { featuresOf } from "./store.js";
-import { isAnimeEntry } from "./kind.js";
-import { noteSeen, seenCount } from "./impressions.js";
+import { galaxyOf, isAnimeEntry } from "./kind.js";
+import { seenCount } from "./impressions.js";
 
 const DETAIL_TTL = 60 * 60 * 1000;
 
@@ -94,7 +96,7 @@ export class FeedEngine {
 
   /** 最近刷到过的（跨会话），用来避免每次进站都看到同样几部 */
   recentNs() {
-    return this.store?.user || "local";
+    return this.store?.ns || "local";
   }
 
   /** 记住这一批已经给用户看过了 */
@@ -168,20 +170,29 @@ export class FeedEngine {
     this.busyAt = Date.now();
     this.lastError = "";
     try {
-      // 分范围建画像：电影/剧集/动漫各用各的样本；样本太少就退回全部
+      // 分类完全没有正向记录时，借用全库偏好。
       // 负向画像需要跳过记录；影谱和种子片仍只用看过、想看。
       const entries = this.store.all();
       let taste = buildTaste(entries, { kind: this.kind });
-      if (taste.samples < 3 && this.kind !== "all") {
+      if (!taste.positive && this.kind !== "all") {
         const scopedDislike = taste.dislike;
+        const negativeMass = taste.negativeMass;
         taste = buildTaste(entries, { kind: "all" });
         taste.dislike = scopedDislike;
+        taste.negativeMass = negativeMass;
       }
       for (const id of this.preferences || []) {
         const tvId = {878:10765,14:10765,28:10759}[id];
         const key = String(this.kind === "tv" && tvId ? tvId : id);
         taste.genres.set(key, (taste.genres.get(key) || 0) + 3);
       }
+      // 详情浏览只做本次会话的轻微加分，已有明确标记时以标记为准。
+      const curiosity = new Set();
+      for (const e of this.detailInterest?.values() || []) {
+        if (this.store.get(e.key) || (this.kind !== "all" && galaxyOf(e) !== this.kind)) continue;
+        for (const id of e.features?.genres || []) curiosity.add(String(id));
+      }
+      const profile = tasteVector(taste);
       const genreIds = (await this.safe(() => this.tmdb.genres(), null)) || { movie: [], tv: [] };
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
       const names = buildNamesIndex(entries, genreName);
@@ -195,7 +206,10 @@ export class FeedEngine {
       const relax = this.relax || 0;
       const seenLimit = relax >= 2 ? Infinity : relax === 1 ? 8 : 3;
       const candidates = rawCandidates.filter((item) => seenCount(item.key) < seenLimit);
-      if (!candidates.length) return [];
+      if (!candidates.length) return exploreCards.slice(0,limit).map(c => {
+        this.shown.add(c.item.key);
+        return {...c, explore:true};
+      });
 
       this.taste = taste;
       this.names = names;
@@ -203,18 +217,22 @@ export class FeedEngine {
       // 粗筛：类型相似度 + 质量，刷到过但没动作的扣分
       const coarse = candidates
         .map((item) => {
-          const base = lightScore(item, taste);
-          return { item, ...base, score: base.score - Math.min(0.25, seenCount(item.key) * 0.08) };
+          const base = lightScore(item, taste, profile);
+          const adjustment = ((item.genreIds || []).some(id => curiosity.has(String(id))) ? 0.035 : 0)
+            - Math.min(0.25, seenCount(item.key) * 0.08);
+          return { item, ...base, adjustment, score: base.score + adjustment };
         })
         .sort((a, b) => b.score - a.score)
         .slice(0, Math.max(12, limit * 2));
 
       // 探索位：挑几个你几乎没看过的类型，和主推荐抢名额
-      const exploreCount = exploreCards.length
-        ? Math.min(exploreCards.length, Math.max(1, Math.round(limit * EXPLORE.ratio)))
+      const mainKeys = new Set(coarse.map(c => c.item.key));
+      const uniqueExplore = exploreCards.filter(c => !mainKeys.has(c.item.key));
+      const exploreCount = uniqueExplore.length
+        ? Math.min(limit-1, uniqueExplore.length, Math.max(1, Math.round(limit * EXPLORE.ratio)))
         : 0;
       const mainCount = Math.max(1, limit - exploreCount);
-      const explorePicked = exploreCards.slice(0, exploreCount).map((c) => ({ ...c, explore: true }));
+      const explorePicked = uniqueExplore.slice(0, exploreCount).map((c) => ({ ...c, explore: true }));
 
       if (quick) {
         // 快速模式：只用类型特征打分，不拉详情（详情在后台补）
@@ -227,9 +245,7 @@ export class FeedEngine {
         const merged = interleave(quickPicked, explorePicked);
         for (const card of merged) {
           this.shown.add(card.item.key);
-          noteSeen(card.item.key);
         }
-        this.remember(merged);
         if (typeof window !== "undefined") {
           window.__feedBatch = merged.map((c) => ({
             t: c.item?.title,
@@ -261,14 +277,14 @@ export class FeedEngine {
           if (!hit) return null;
           const details = hit.details;
           const features = featuresOf(details);
-          const scored = fullScore(features, { ...entry.item, ...details }, taste);
+          const scored = fullScore(features, { ...entry.item, ...details }, taste, profile);
           const reasons = explain(features, taste, names, 3);
           return {
             item: { ...entry.item, ...details },
             details,
             features,
             reasons,
-            score: scored.score,
+            score: scored.score + entry.adjustment,
             similarity: scored.similarity,
           };
         })
@@ -281,9 +297,7 @@ export class FeedEngine {
       const picked = interleave(mainPicked, explorePicked);
       for (const card of picked) {
         this.shown.add(card.item.key);
-        noteSeen(card.item.key);
       }
-      this.remember(picked);
       return picked;
     } finally {
       this.busy = false;
@@ -368,10 +382,11 @@ export class FeedEngine {
       this.exploredGenres.delete(first);
     }
 
+    const profile = tasteVector(taste);
     const ranked = pool
       .map((item) => {
         const features = featuresOf({ genreIds: item.genreIds || [] });
-        const scored = exploreScore(item, taste);
+        const scored = exploreScore(item, taste, profile);
         const genreName = genres.find((g) => (item.genreIds || []).includes(g.id))?.name;
         return {
           item: { ...item, features },
@@ -407,14 +422,16 @@ export class FeedEngine {
   cardsFromCoarse(coarse, taste, names) {
     return coarse.map((entry) => {
       const item = entry.item;
-      const features = featuresOf({ genreIds: item.genreIds || [] });
-      const scored = fullScore(features, item, taste);
+      const hit = this.detailsCache.get(item.key);
+      const details = hit && Date.now()-hit.t < DETAIL_TTL ? hit.details : null;
+      const features = featuresOf(details || item);
+      const scored = details ? fullScore(features, item, taste) : entry;
       return {
         item: { ...item, features },
-        details: null,
+        details,
         features,
         reasons: explain(features, taste, names, 3),
-        score: scored.score,
+        score: scored.score + (details ? entry.adjustment : 0),
         similarity: scored.similarity,
       };
     });
@@ -471,9 +488,16 @@ export class FeedEngine {
         ].filter(r => this.kind === "all" || r.type === (this.kind === "anime" ? "tv" : this.kind)));
       });
 
-      // 辅助路线：标记还很少时，用「看过的片」的推荐来暖场；
-      // 标记多了就不需要，否则会被随机种子的推荐带跑偏
-      const seeds = taste.samples >= 15 ? [] : pickSeeds(this.store.tastingEntries(), 2);
+      // 成熟片库只选择高分或收藏作品作为相关推荐的种子。
+      const seeds = pickSeeds(this.store.tastingEntries().filter(e =>
+        (this.kind === "all" || galaxyOf(e) === this.kind) &&
+        !String(e.key).startsWith("anilist:") && entryWeight(e) > 0 &&
+        (taste.positive < 15 || e.rating >= 8 || e.favorite)
+      ), taste.positive >= 15 ? 1 : 2);
+      if (taste.positive >= 15 && seeds.length && discoverList.length > 1) {
+        const extraPage = discoverList.findIndex((r,i) => i > 0 && r.type === discoverList[0].type);
+        if (extraPage > 0) discoverList.splice(extraPage,1);
+      }
       const relatedList = seeds.map((s) => ({ type: s.type, id: s.id, mode: "recommendations" }));
 
       // 详情页点过「系列」徽章：额外按关键词捞这个系列的电影和剧集

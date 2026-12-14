@@ -24,6 +24,7 @@ import { TAGS, tagsForScope, resolveTagKeywords } from "./tags.js";
 import { mountPosterRing } from "./gate.js";
 import { preview, choose, preferences, preferenceNames } from "./welcome.js";
 import { storage } from "./util.js";
+import { noteSeen, useViewer } from "./impressions.js";
 const optionKey = name => "cinelog.option:" + api.getUser() + ":" + name;
 const option = (name, fallback) => storage.get(optionKey(name), fallback);
 import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
@@ -121,6 +122,8 @@ async function init() {
 
 /** 已登录：拉共享片库 → 进入主界面 */
 async function startShared() {
+  useViewer(api.getUser());
+  engine.detailInterest = new Map();
   hideGate();
   updateRoleBadge();
 
@@ -213,7 +216,7 @@ async function bootData() {
 }
 
 /* ---------- 刷片缓存（多级）：内存 → localStorage 多批 → 网络 ---------- */
-const feedKey = () => "cinelog.feed.v3:" + api.getUser();
+const feedKey = () => "cinelog.feed.v4:" + api.getUser();
 const FEED_CACHE_BATCHES = 4; // 最多记住最近 4 批，约 32 张
 const FEED_CACHE_TTL = 24 * 3600 * 1000;
 
@@ -285,6 +288,26 @@ function readPendingCache() {
   return Array.isArray(all?.pending) ? all.pending : [];
 }
 
+// 只有实际进入视野的卡片才计入曝光。后台预取只在本轮去重。
+let exposureObserver;
+function watchCards(track) {
+  if (!window.IntersectionObserver) return;
+  exposureObserver ??= new IntersectionObserver(rows => {
+    for (const row of rows) {
+      if (row.intersectionRatio < 0.55 || !row.isIntersecting) continue;
+      const el = row.target;
+      if (!el.isConnected || app.view !== "feed" || document.hidden ||
+          document.body.classList.contains("is-gated") || isModalOpen()) continue;
+      const key = el.dataset.key;
+      noteSeen(key);
+      engine.remember([{item:{key}}]);
+      el.dataset.exposed = "1";
+      exposureObserver.unobserve(el);
+    }
+  }, {root:qs("#feedScroller"),threshold:0.55});
+  for (const el of qsa(".feed-card:not([data-exposed])",track)) exposureObserver.observe(el);
+}
+
 function paintCachedFeed() {
   const cached = readFeedCache();
   if (!cached) return false;
@@ -294,6 +317,7 @@ function paintCachedFeed() {
     .map((card) => feedCardHtml(card, { genreName: app.genreName }))
     .join("");
   app.feed.cards = cached.slice();
+  watchCards(track);
   // 预取队列也一起恢复（看一批、缓存两批）
   app.feed.pending = readPendingCache();
   // 让引擎知道这批已经露过面，下一批不会重复
@@ -482,6 +506,7 @@ function renderFeedBatch(cards, { reset = false } = {}) {
     cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
   );
   app.feed.cards.push(...cards);
+  watchCards(track);
   // 记录消费节奏：两批间隔太短说明滑得快，预取要多备一些
   const now = Date.now();
   app.feed.lastGap = app.feed.lastBatchAt ? now - app.feed.lastBatchAt : 0;
@@ -1129,7 +1154,11 @@ async function openDetail(key) {
   sourceBox?.classList.remove("is-loading");
 
   const entry = store.get(key);
-
+  if (!entry && app.view === "feed" && engine.detailInterest) {
+    engine.detailInterest.delete(key);
+    engine.detailInterest.set(key, {type, key, features:featuresOf(details)});
+    if (engine.detailInterest.size > 12) engine.detailInterest.delete(engine.detailInterest.keys().next().value);
+  }
   const render = () => {
     // 新旧两份 DOM 里只能各有一个同名元素，否则浏览器会直接放弃转场
     if (source) source.style.viewTransitionName = "";
@@ -1676,6 +1705,7 @@ function wireSettings() {
   qs("#btnClearAll", box).addEventListener("click", () => {
     if (!confirm("清空当前账号的全部片库记录？此操作会同步到其他设备，建议先导出备份。")) return;
     store.clearAll();
+    engine.detailInterest?.clear();
     engine.reset();
     toast("已清空");
     closeModal();

@@ -177,6 +177,11 @@ export class FeedEngine {
         taste = buildTaste(entries, { kind: "all" });
         taste.dislike = scopedDislike;
       }
+      for (const id of this.preferences || []) {
+        const tvId = {878:10765,14:10765,28:10759}[id];
+        const key = String(this.kind === "tv" && tvId ? tvId : id);
+        taste.genres.set(key, (taste.genres.get(key) || 0) + 3);
+      }
       const genreIds = (await this.safe(() => this.tmdb.genres(), null)) || { movie: [], tv: [] };
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
       const names = buildNamesIndex(entries, genreName);
@@ -426,7 +431,7 @@ export class FeedEngine {
 
   /** 候选池：冷启动走榜单；有口味则「相似推荐 + 类型发现」并发拉 */
   async collect(taste) {
-    const topGenresList = taste.samples ? topGenres(taste, 3) : [];
+    const topGenresList = topGenres(taste, 3);
     const excludeShown = new Set(this.shown);
     // 片库里的（含「不想看」）+ 墓碑（被移除的）都不该再出现
     const library = new Set();
@@ -436,7 +441,7 @@ export class FeedEngine {
 
     const buckets = [];
 
-    if (!taste.samples) {
+    if (!taste.genres.size) {
       const [trending, topMovie, topTv] = await Promise.all([
         this.safe(() => this.tmdb.quick("trending"), { items: [] }),
         this.safe(() => this.tmdb.discover({ type: "movie", sort: "vote_average.desc" }), { items: [] }),
@@ -459,10 +464,11 @@ export class FeedEngine {
         const pages = [p1, p1 + 1];
         p1 += 2;
         this.pageCursor[k] = p1 > 40 ? 1 : p1;
+        const tvGenre = {878:10765,14:10765,28:10759}[g.id] || g.id;
         return pages.flatMap((page) => [
           { type: "movie", genreIds: [g.id], sort: "popularity.desc", page },
-          { type: "tv", genreIds: [g.id], sort: "popularity.desc", page },
-        ]);
+          { type: "tv", genreIds: [tvGenre], sort: "popularity.desc", page },
+        ].filter(r => this.kind === "all" || r.type === (this.kind === "anime" ? "tv" : this.kind)));
       });
 
       // 辅助路线：标记还很少时，用「看过的片」的推荐来暖场；

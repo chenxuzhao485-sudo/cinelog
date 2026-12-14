@@ -181,7 +181,9 @@ export class TasteGraph {
     const active = GALAXIES.filter((g) => buckets[g.key].length >= MIN_GALAXY);
     const visible = new Set(active.map((g) => g.key));
     this.galaxies = active.map((g) => ({ ...g, count: buckets[g.key].length }));
-    this.locked = GALAXIES.filter((g) => !visible.has(g.key)).map((g) => ({
+    this.locked = GALAXIES.filter((g) =>
+      (this.filter === "all" || this.filter === g.key) && !visible.has(g.key)
+    ).map((g) => ({
       key: g.key,
       label: g.label,
       have: buckets[g.key].length,
@@ -449,6 +451,8 @@ export class TasteGraph {
   setBackground(posters = []) {
     const root = this.bgRoot;
     if (!root) return;
+    clearInterval(this.bgTimer);
+    for (const layer of root.querySelectorAll("b")) layer.classList.remove("on");
     this.bgPool = posters.filter(Boolean);
     if (!this.bgPool.length) return;
 
@@ -461,8 +465,10 @@ export class TasteGraph {
     layers[0].style.backgroundImage = `url("${this.pickPoster()}")`;
     layers[0].classList.add("on");
 
-    clearInterval(this.bgTimer);
-    this.bgTimer = setInterval(() => this.nextBackground(), 5200);
+    this.bgTimer = 0;
+    if (this.running && this.bgPool.length > 1) {
+      this.bgTimer = setInterval(() => this.nextBackground(), 5200);
+    }
   }
 
   pickPoster() {
@@ -503,6 +509,9 @@ export class TasteGraph {
   start() {
     if (this.running) return;
     this.running = true;
+    if (this.bgPool.length > 1 && !this.bgTimer) {
+      this.bgTimer = setInterval(() => this.nextBackground(), 5200);
+    }
     const tick = () => {
       if (!this.running) return;
       this.frame += 1;
@@ -524,6 +533,8 @@ export class TasteGraph {
   }
 
   stop() {
+    clearInterval(this.bgTimer);
+    this.bgTimer = 0;
     this.running = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -591,13 +602,7 @@ export class TasteGraph {
       ctx.fill();
     }
 
-    if (!this.nodes.length) {
-      ctx.fillStyle = "rgba(147,160,182,0.8)";
-      ctx.font = '14px "Segoe UI", "PingFang SC", system-ui, sans-serif';
-      ctx.textAlign = "center";
-      ctx.fillText("还没有足够的数据：标记几部「看过」就会长出来", this.width / 2, this.height / 2);
-      return;
-    }
+    if (!this.nodes.length) return;
 
     const projected = new Map();
     for (const node of this.nodes) projected.set(node.id, this.project(node));
@@ -798,6 +803,7 @@ export class TasteGraph {
 
     canvas.addEventListener("dblclick", () => {
       this.selected = null;
+      this.onSelect?.(null);
       this.hovered = null;
       this.yaw = 0.4;
       this.pitch = -0.25;

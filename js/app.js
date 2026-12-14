@@ -77,7 +77,7 @@ const app = {
   library: { tab: "watched", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
-  taste: { graph: null, genreName: {}, backfilling: false },
+  taste: { graph: null, genreName: {}, backfilling: false, attempted: new Set() },
 };
 
 /* 调试钩子：控制台里可以直接看引擎状态（不影响正常使用） */
@@ -352,7 +352,10 @@ function setView(name) {
 
   if (name === "library") renderLibrary();
   if (name === "taste") {
-    ensureTaste().then(() => paintTasteLegend());
+    ensureTaste();
+  } else {
+    clearTimeout(app.taste.rebuildTimer);
+    app.taste.graph?.stop();
   }
   if (name === "search" && !app.search.items.length) runSearch({ reset: true });
   if (name === "feed" && !app.feed.cards.length) refreshFeed(true);
@@ -1264,7 +1267,7 @@ function tasteFilmsFor(id, limit = 4) {
   const gid =
     kind === "genre" ? Object.keys(app.genreName).find((k) => app.genreName[k] === label) : null;
 
-  const list = store.all().filter((entry) => {
+  const list = store.tastingEntries().filter((entry) => {
     const f = entry.features;
     if (!f) return false;
 
@@ -1294,6 +1297,20 @@ function paintTasteLegend() {
   const open = (graph.galaxies || []).map((g) => `${g.label} ${g.count}`);
   const locked = (graph.locked || []).map((g) => `${g.label} ${g.have}/${g.need}`);
   box.textContent = [...open, ...locked].join(" · ");
+  const empty = qs("#tasteEmpty");
+  empty.hidden = graph.nodes.length > 0;
+  if (!empty.hidden) {
+    const closest = [...graph.locked].sort((a, b) => b.have - a.have)[0];
+    const bar = qs("#tasteProgress");
+    bar.hidden = !!open.length || !closest;
+    if (!bar.hidden) {
+      bar.max = closest.need;
+      bar.value = closest.have;
+    }
+    qs("#tasteGoal").textContent = bar.hidden ? "暂时没有可展示的标签"
+      : !closest.have && graph.filter === "all" ? `同一类别集齐 ${closest.need} 部，点亮影谱`
+      : `再加 ${closest.need - closest.have} 部，点亮${closest.label}星系`;
+  }
 }
 
 /** 右侧详情面板 */
@@ -1360,7 +1377,7 @@ async function ensureTaste() {
   if (!app.taste.graph) {
     // 影谱的建图和渲染有 28KB，第一次进这个页面才加载
     const { TasteGraph } = await import("./taste-graph.js");
-    if (app.taste.graph) return; // 加载期间又点了一次
+    if (app.taste.graph || app.view !== "taste") return;
     app.taste.genreName = { ...app.genreName };
     app.taste.graph = new TasteGraph(canvas, {
       store,
@@ -1368,32 +1385,30 @@ async function ensureTaste() {
       bgRoot: qs("#tasteBg"),
     });
     app.taste.graph.onSelect = (id) => {
-      const detail = qs("#tasteDetail");
-      if (detail) detail.textContent = "";
-      renderTastePanel(id);
+      paintTasteHint();
     };
-    app.taste.graph.rebuild();
-    app.taste.graph.setBackground(posterPool());
-    app.taste.graph.start();
+    app.taste.graph.filter = qs('#tasteFilter [aria-pressed="true"]').dataset.tasteKind;
   } else {
     app.taste.genreName = { ...app.genreName };
     app.taste.graph.genreName = app.taste.genreName;
-    app.taste.graph.rebuild();
-    app.taste.graph.draw();
   }
-
+  app.taste.graph.resize();
+  app.taste.graph.rebuild();
+  app.taste.graph.setBackground(posterPool());
+  paintTasteHint();
   backfillCountries();
 }
 
 /** 老数据没有国家字段：进这个页面时补一次，最多 40 部 */
 async function backfillCountries() {
-  if (app.taste.backfilling) return;
+  if (app.taste.backfilling || app.view !== "taste") return;
   // 老数据缺国家，也缺「系列 / 平台」——一起补，否则影谱的 MCU 筛选永远是空的
   const missing = store
-    .all()
+    .tastingEntries()
     .filter(
       (e) =>
-        e.features &&
+        e.features && !app.taste.attempted.has(e.key) &&
+        !String(e.key).startsWith("anilist:") &&
         ((!e.features.countries || !e.features.countries.length) ||
           !e.features.brands ||
           !e.features.brands.length),
@@ -1408,8 +1423,10 @@ async function backfillCountries() {
   try {
     const details = await tmdb.detailsBatch(missing.map((e) => ({ type: e.type, id: e.id })));
     details.forEach((d, i) => {
-      const entry = missing[i];
-      if (!d) return;
+      const entry = store.get(missing[i].key);
+      if (!d || !entry?.features) return;
+      // 没有系列也是有效结果，避免反复请求同一批影片。
+      app.taste.attempted.add(entry.key);
       const countries = (d.countries || []).slice(0, 4);
       store.update(entry.key, {
         features: {
@@ -1420,7 +1437,8 @@ async function backfillCountries() {
         },
       });
     });
-    if (app.taste.graph) {
+    if (app.taste.graph && app.view === "taste") {
+      clearTimeout(app.taste.rebuildTimer);
       app.taste.graph.genreName = { ...app.genreName };
       app.taste.graph.rebuild();
       app.taste.graph.draw();
@@ -1432,10 +1450,7 @@ async function backfillCountries() {
     paintTasteHint();
     // 还有缺的：接着补几轮（每次最多 40 部，避免一次请求过大）
     app.taste.backfillRounds = (app.taste.backfillRounds || 0) + 1;
-    const stillMissing = store
-      .all()
-      .some((e) => e.features && (!e.features.brands || !e.features.brands.length));
-    if (stillMissing && app.taste.backfillRounds < 6) {
+    if (missing.length === 40 && app.taste.backfillRounds < 6 && app.view === "taste") {
       setTimeout(() => backfillCountries().catch(() => {}), 1200);
     }
   }
@@ -1450,14 +1465,15 @@ function posterPool() {
 }
 
 function paintTasteHint() {
-  const hint = qs("#tasteHint");
-  if (!hint) return;
+  const hint = qs("#tasteDetail");
   const graph = app.taste.graph;
-  const n = graph?.nodes?.length || 0;
-  const e = graph?.edges?.length || 0;
-  hint.textContent = n
-    ? `${n} 个标签 · ${e} 条关联 · 拖动旋转 · 滚轮缩放 · 点击节点查看`
-    : "拖动旋转 · 滚轮缩放 · 点击节点查看";
+  if (!graph || app.view !== "taste") return;
+  paintTasteLegend();
+  if (graph.nodes.length) graph.start();
+  else graph.stop();
+  if (!graph.nodes.some(n => n.id === graph.selected)) graph.selected = null;
+  renderTastePanel(graph.selected);
+  hint.textContent = graph.nodes.length && !graph.selected ? "拖动旋转 · 点击标签查看作品" : "";
 }
 /* ============================ 演员页 ============================ */
 
@@ -1868,7 +1884,7 @@ function bindStore() {
         graph.rebuild();
         graph.setBackground(posterPool());
         graph.draw();
-            paintTasteHint();
+        paintTasteHint();
       }, 700);
     }
     updateFeedHint();
@@ -1892,6 +1908,7 @@ function bindEvents() {
   qs("#btnUserList")?.addEventListener("click", openUserList);
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
 
+  qs("#tasteSearch")?.addEventListener("click", () => setView("search"));
   qs("#tasteFilter")?.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-taste-kind]");
     if (!btn) return;
@@ -1905,8 +1922,7 @@ function bindEvents() {
       graph.rebuild();
       graph.draw();
     }
-    paintTasteLegend();
-    renderTastePanel(null);
+    paintTasteHint();
   });
 
   qs("#tastePanelClose")?.addEventListener("click", () => {
@@ -1915,7 +1931,7 @@ function bindEvents() {
       graph.selected = null;
       graph.draw();
     }
-    renderTastePanel(null);
+    paintTasteHint();
   });
 
   qs("#tastePanelBody")?.addEventListener("click", (event) => {

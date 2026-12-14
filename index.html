@@ -251,6 +251,12 @@
       <button class="seg" data-taste-kind="anime" aria-pressed="false" type="button">动漫</button>
     </div>
     <div class="taste-legend" id="tasteLegend"></div>
+    <div id="tasteEmpty" hidden>
+      <strong id="tasteGoal" aria-live="polite"></strong>
+      <progress id="tasteProgress" aria-label="影谱解锁进度"></progress>
+      <p class="hint">把喜欢的作品标为「看过」或「想看」，有标签的作品会计入影谱。</p>
+      <button type="button" class="btn btn--primary" id="tasteSearch">搜索作品</button>
+    </div>
     <aside class="taste-panel" id="tastePanel" hidden aria-live="polite">
       <button class="taste-panel__close" id="tastePanelClose" type="button" aria-label="关闭">✕</button>
       <div class="taste-panel__body" id="tastePanelBody"></div>

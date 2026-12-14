@@ -169,13 +169,17 @@ export class FeedEngine {
     this.lastError = "";
     try {
       // 分范围建画像：电影/剧集/动漫各用各的样本；样本太少就退回全部
-      let taste = buildTaste(this.store.tastingEntries(), { kind: this.kind });
+      // 负向画像需要跳过记录；影谱和种子片仍只用看过、想看。
+      const entries = this.store.all();
+      let taste = buildTaste(entries, { kind: this.kind });
       if (taste.samples < 3 && this.kind !== "all") {
-        taste = buildTaste(this.store.tastingEntries(), { kind: "all" });
+        const scopedDislike = taste.dislike;
+        taste = buildTaste(entries, { kind: "all" });
+        taste.dislike = scopedDislike;
       }
       const genreIds = (await this.safe(() => this.tmdb.genres(), null)) || { movie: [], tv: [] };
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
-      const names = buildNamesIndex(this.store.all(), genreName);
+      const names = buildNamesIndex(entries, genreName);
 
       // 主候选和探索候选并发拉，别串行等两次往返
       const [rawCandidates, exploreCards] = await Promise.all([

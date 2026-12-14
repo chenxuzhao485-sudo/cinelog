@@ -9,6 +9,7 @@
  *   - 按 z 排序后再画，近的盖住远的
  */
 
+import { sky, spark } from "./starlight.js";
 const TAU = Math.PI * 2;
 
 /** 两个矩形是否相交（标签避让用） */
@@ -25,14 +26,6 @@ function overlapsAny(rect, list) {
   }
   return false;
 }
-
-const KIND_COLOR = {
-  genre: { base: "#f0b429", glow: "240,180,41" },
-  country: { base: "#5b9dff", glow: "91,157,255" },
-  decade: { base: "#35d07f", glow: "53,208,127" },
-  tag: { base: "#c084fc", glow: "192,132,252" },
-  brand: { base: "#ffd60a", glow: "255,214,10" },
-};
 
 /* 番剧标签：只收常见 keyword，中英对照（TMDB 的 keyword 只有英文） */
 const ANIME_TAGS = {
@@ -94,40 +87,13 @@ const GALAXIES = [
 ];
 const MIN_GALAXY = 10;
 
-/* 球体配色：从本色推出一组由亮到暗的色阶，做出体积感 */
-const SPHERE_TONES = new Map();
-
-function tonesOf(kind, color) {
-  if (SPHERE_TONES.has(kind)) return SPHERE_TONES.get(kind);
-  const n = parseInt(String(color.base).replace("#", ""), 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  const mix = (t, target) =>
-    `rgba(${Math.round(r + (target - r) * t)},${Math.round(g + (target - g) * t)},${Math.round(
-      b + (target - b) * t,
-    )},`;
-  const out = {
-    hot: mix(0.82, 255),
-    light: mix(0.45, 255),
-    base: `rgba(${r},${g},${b},`,
-    dark: mix(0.5, 0),
-    deep: mix(0.8, 0),
-  };
-  SPHERE_TONES.set(kind, out);
-  return out;
-}
-
 export class TasteGraph {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {{ store: any, genreName: Record<string, string> }} options
    */
-  constructor(canvas, { store, genreName = {}, bgRoot = null } = {}) {
+  constructor(canvas, { store, genreName = {} } = {}) {
     this.canvas = canvas;
-    this.bgRoot = bgRoot;
-    this.bgTimer = 0;
-    this.bgPool = [];
     this.ctx = canvas.getContext("2d");
     this.store = store;
     this.genreName = genreName;
@@ -147,6 +113,7 @@ export class TasteGraph {
     this.vPitch = 0;
     this.dragging = false;
     this.autoRotate = true;
+    this.reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     this.lastTouch = 0;
 
     this.running = false;
@@ -282,6 +249,17 @@ export class TasteGraph {
     const keep = new Set(list.map((n) => n.id));
     this.edges = [...edges.values()].filter((e) => keep.has(e.source) && keep.has(e.target));
 
+    // 每个标签保留最强的三条关联，点选时再展开全部。
+    this.visibleEdges = new Set();
+    const degree = new Map();
+    const ranked = this.edges.slice().sort((a,b)=>b.weight-a.weight);
+    this.peakEdge = ranked[0]?.weight || 1;
+    for (const edge of ranked) {
+      for (const id of [edge.source,edge.target]) {
+        if ((degree.get(id)||0) < 3) this.visibleEdges.add(edge);
+        degree.set(id,(degree.get(id)||0)+1);
+      }
+    }
     // 4) 初始位置落在各自星系中心附近
     list.forEach((node) => {
       const c = centers[node.cluster] || { x: 0, y: 0, z: 0 };
@@ -309,10 +287,8 @@ export class TasteGraph {
       maxX = Math.max(maxX, Math.abs(p.x - this.width / 2));
       maxY = Math.max(maxY, Math.abs(p.y - this.height / 2));
     }
-    // 按高度适配：横向已经被 aspect 拉开了，再按宽度算会把图缩小一倍
-    const target = this.height * 0.44;
-    const next = target / maxY;
-    this.zoom = Math.max(0.7, Math.min(6, next));
+    const next = Math.min(this.height*.37/maxY,this.width*.43/maxX);
+    this.zoom = Math.max(.28,Math.min(5,next));
     this.maxXAtFit = maxX;
     if (!Number.isFinite(this.zoom)) this.zoom = saved;
   }
@@ -445,51 +421,6 @@ export class TasteGraph {
     }
   }
 
-  /* ---------------- 海报背景 ---------------- */
-
-  /** 用看过的片的海报做整屏磨砂背景，两层交替，每几秒换一张 */
-  setBackground(posters = []) {
-    const root = this.bgRoot;
-    if (!root) return;
-    clearInterval(this.bgTimer);
-    for (const layer of root.querySelectorAll("b")) layer.classList.remove("on");
-    this.bgPool = posters.filter(Boolean);
-    if (!this.bgPool.length) return;
-
-    const layers = [...root.querySelectorAll("b")];
-    if (!layers.length) return;
-    this.bgLayers = layers;
-    this.bgIndex = 0;
-
-    // 先铺一张，立刻可见
-    layers[0].style.backgroundImage = `url("${this.pickPoster()}")`;
-    layers[0].classList.add("on");
-
-    this.bgTimer = 0;
-    if (this.running && this.bgPool.length > 1) {
-      this.bgTimer = setInterval(() => this.nextBackground(), 5200);
-    }
-  }
-
-  pickPoster() {
-    if (!this.bgPool.length) return "";
-    return this.bgPool[Math.floor(Math.random() * this.bgPool.length)];
-  }
-
-  nextBackground() {
-    const layers = this.bgLayers;
-    if (!layers?.length || this.bgPool.length < 2) return;
-    const current = layers.find((el) => el.classList.contains("on")) || layers[0];
-    const next = layers.find((el) => el !== current) || layers[0];
-
-    next.style.backgroundImage = `url("${this.pickPoster()}")`;
-    // 强制回流，保证过渡从 0 开始
-    void next.offsetWidth;
-    next.classList.add("on");
-    current.classList.remove("on");
-  }
-  /* ---------------- 渲染 ---------------- */
-
   resize() {
     const parent = this.canvas.parentElement || this.canvas;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -509,11 +440,15 @@ export class TasteGraph {
   start() {
     if (this.running) return;
     this.running = true;
-    if (this.bgPool.length > 1 && !this.bgTimer) {
-      this.bgTimer = setInterval(() => this.nextBackground(), 5200);
-    }
-    const tick = () => {
+
+    let last = -Infinity;
+    const tick = (now) => {
       if (!this.running) return;
+      if (!this.dragging && now-last < 30) {
+        this.raf=requestAnimationFrame(tick);
+        return;
+      }
+      last=now;
       this.frame += 1;
       // 惯性：松手后继续转，慢慢停下来
       if (!this.dragging && (Math.abs(this.vYaw) > 1e-4 || Math.abs(this.vPitch) > 1e-4)) {
@@ -523,7 +458,7 @@ export class TasteGraph {
         this.vPitch *= 0.955;
         if (Math.abs(this.vYaw) < 1e-4) this.vYaw = 0;
         if (Math.abs(this.vPitch) < 1e-4) this.vPitch = 0;
-      } else if (this.autoRotate && !this.dragging && Date.now() - this.lastTouch > 3000) {
+      } else if (this.autoRotate && !this.reduced && !this.selected && !this.dragging && Date.now() - this.lastTouch > 3000) {
         this.yaw += 0.0012;
       }
       this.draw();
@@ -533,8 +468,6 @@ export class TasteGraph {
   }
 
   stop() {
-    clearInterval(this.bgTimer);
-    this.bgTimer = 0;
     this.running = false;
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -566,42 +499,13 @@ export class TasteGraph {
   }
 
   radiusOf(node) {
-    return 9 + Math.sqrt(node.weight / this.maxWeight) * 22;
-  }
-
-  /** 星尘：固定种子生成一次，之后每帧只做视差位移 */
-  starsOnce() {
-    if (this.stars) return this.stars;
-    let seed = 20260113;
-    const rnd = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-    this.stars = Array.from({ length: 180 }, () => ({
-      x: rnd(),
-      y: rnd(),
-      r: 0.3 + rnd() * 0.9,
-      a: 0.04 + rnd() * 0.2,
-      z: rnd(),
-    }));
-    return this.stars;
+    return 4.5 + Math.sqrt(node.weight / this.maxWeight) * 15;
   }
 
   draw() {
     const ctx = this.ctx;
     if (!ctx) return;
-    ctx.clearRect(0, 0, this.width, this.height);
-
-    // 深空星尘：随视角做轻微视差，给画面一个底
-    const px = Math.sin(this.yaw) * 26;
-    const py = Math.sin(this.pitch) * 16;
-    for (const s of this.starsOnce()) {
-      ctx.beginPath();
-      ctx.arc(s.x * this.width + px * s.z, s.y * this.height + py * s.z, s.r, 0, TAU);
-      ctx.fillStyle = `rgba(226,232,244,${s.a})`;
-      ctx.fill();
-    }
-
+    sky(this);
     if (!this.nodes.length) return;
 
     const projected = new Map();
@@ -616,23 +520,30 @@ export class TasteGraph {
       }
     }
 
-    // 连线：越远越淡，像天上的星桥
-    const fogOf = (depth) => Math.max(0.15, Math.min(1, 1 - (depth + 380) / 2600));
+    const fogOf = depth => Math.max(.32,Math.min(1,.76-depth/1350));
+    const time = this.reduced ? 0 : performance.now()*.001;
+    ctx.save();
+    ctx.globalCompositeOperation="lighter";
+    let index=0;
     for (const edge of this.edges) {
-      const a = projected.get(edge.source);
-      const b = projected.get(edge.target);
-      if (!a || !b) continue;
-      const fog = fogOf((a.depth + b.depth) / 2);
-      const dim = focus && edge.source !== focus && edge.target !== focus;
-      const touched = focus && (edge.source === focus || edge.target === focus);
+      const a=projected.get(edge.source), b=projected.get(edge.target);
+      const lit=focus && (edge.source===focus || edge.target===focus);
+      if (!lit && !this.visibleEdges.has(edge)) continue;
+      const strength=Math.min(1,Math.sqrt(edge.weight/this.peakEdge));
+      const alpha=(lit ? .72 : focus ? .033 : .065+strength*.29)*fogOf((a.depth+b.depth)/2);
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      const alpha = (0.02 + Math.min(0.14, edge.weight * 0.02)) * fog * (dim ? 0.3 : 1);
-      ctx.strokeStyle = touched ? `rgba(120,170,255,${0.34 * fog})` : `rgba(150,170,210,${alpha})`;
-      ctx.lineWidth = Math.max(0.4, Math.min(1.2, edge.weight * 0.45)) * (touched ? 1.5 : 1);
-      ctx.stroke();
+      ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y);
+      ctx.strokeStyle="rgba(97,171,255,"+alpha*.24+")";
+      ctx.lineWidth=lit?6:3; ctx.stroke();
+      ctx.strokeStyle="rgba(161,215,255,"+alpha+")";
+      ctx.lineWidth=lit?1.45:.48+strength*.74; ctx.stroke();
+      const phase=++index*.61803;
+      if(lit || strength>.32) {
+        const t=(phase+time*(.07+.07*strength))%1;
+        spark(ctx,"country",a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,lit?3:1.5,alpha);
+      }
     }
+    ctx.restore();
 
     // 节点：远的先画
     const order = [...this.nodes].sort((p, q) => (projected.get(q.id).depth || 0) - (projected.get(p.id).depth || 0));
@@ -643,54 +554,12 @@ export class TasteGraph {
     for (const node of order) {
       const p = projected.get(node.id);
       const dim = focus && node.id !== focus && !neighbors.has(node.id);
-      const color = KIND_COLOR[node.kind] || KIND_COLOR.genre;
-      const fog = fogOf(p.depth);
-      const r = this.radiusOf(node) * p.scale * (0.85 + 0.15 * fog);
-      const alpha = (dim ? 0.2 : 1) * fog;
-      const tone = tonesOf(node.kind, color);
-
-      // 外层辉光
-      const halo = ctx.createRadialGradient(p.x, p.y, r * 0.9, p.x, p.y, r * 2.4);
-      halo.addColorStop(0, `rgba(${color.glow},${alpha * 0.24})`);
-      halo.addColorStop(1, `rgba(${color.glow},0)`);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r * 2.4, 0, TAU);
-      ctx.fillStyle = halo;
-      ctx.fill();
-
-      // 球体：左上高光 → 本色 → 右下压暗，边缘再收一道暗边
-      const sphere = ctx.createRadialGradient(
-        p.x - r * 0.34,
-        p.y - r * 0.38,
-        r * 0.04,
-        p.x,
-        p.y,
-        r * 1.06,
-      );
-      sphere.addColorStop(0, `rgba(255,255,255,${alpha * 0.95})`);
-      sphere.addColorStop(0.16, `${tone.hot}${alpha * 0.98})`);
-      sphere.addColorStop(0.42, `${tone.light}${alpha})`);
-      sphere.addColorStop(0.74, `${tone.base}${alpha * 0.98})`);
-      sphere.addColorStop(0.92, `${tone.dark}${alpha * 0.95})`);
-      sphere.addColorStop(1, `${tone.deep}${alpha * 0.9})`);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, TAU);
-      ctx.fillStyle = sphere;
-      ctx.fill();
-
-      // 右下边缘反光，球面才有转折
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r * 0.97, -0.55, 0.85);
-      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.22})`;
-      ctx.lineWidth = Math.max(0.8, r * 0.06);
-      ctx.stroke();
-
-      // 高光点
-      ctx.beginPath();
-      ctx.arc(p.x - r * 0.3, p.y - r * 0.34, r * 0.2, 0, TAU);
-      ctx.fillStyle = `rgba(255,255,255,${alpha * 0.75})`;
-      ctx.fill();
-
+      const fog=fogOf(p.depth);
+      const r=this.radiusOf(node)*p.scale;
+      ctx.save();
+      ctx.globalCompositeOperation="lighter";
+      spark(ctx,node.kind,p.x,p.y,r*(1+.045*Math.sin(time*1.45+node.weight)),dim ? .19 : fog);
+      ctx.restore();
       if (node.id === focus) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r + 5, 0, TAU);
@@ -706,14 +575,15 @@ export class TasteGraph {
 
       // 标签只给"重要的"：焦点、邻居、以及权重靠前的大节点，其余留白
       const important = node.id === focus || neighbors.has(node.id);
-      const big = r > 7 && node.weight >= this.maxWeight * 0.45;
+      const big = r > 5 && (node.weight >= this.maxWeight * 0.35 ||
+        this.nodes.find(n => n.cluster === node.cluster) === node);
       if (important || (big && placed.length < 18)) {
-        const size = Math.max(10, Math.min(13, r * 1.15));
+        const size = Math.max(12, Math.min(15, r * 1.15));
         ctx.font = `500 ${size}px "Segoe UI", "PingFang SC", system-ui, sans-serif`;
         const width = ctx.measureText(node.label).width;
         const ly = p.y + r + size * 1.15;
         const rect = { x: p.x - width / 2, y: ly - size, w: width, h: size * 1.4 };
-        if (important || !overlapsAny(rect, placed)) {
+        if (node.id === focus || !overlapsAny(rect, placed)) {
           placed.push(rect);
           ctx.lineWidth = 3;
           ctx.strokeStyle = "rgba(6,8,12,0.75)";
@@ -796,7 +666,7 @@ export class TasteGraph {
       (event) => {
         event.preventDefault();
         this.lastTouch = Date.now();
-        this.zoom = Math.max(0.5, Math.min(7, this.zoom * (event.deltaY > 0 ? 0.9 : 1.12)));
+        this.zoom = Math.max(0.28, Math.min(7, this.zoom * (event.deltaY > 0 ? 0.9 : 1.12)));
       },
       { passive: false },
     );
@@ -807,7 +677,7 @@ export class TasteGraph {
       this.hovered = null;
       this.yaw = 0.4;
       this.pitch = -0.25;
-      this.zoom = 1;
+      this.fit();
     });
 
     // 双指缩放
@@ -817,7 +687,7 @@ export class TasteGraph {
       const [a, b] = event.touches;
       const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
       if (pinch) {
-        this.zoom = Math.max(0.5, Math.min(7, this.zoom * (distance / pinch)));
+        this.zoom = Math.max(0.28, Math.min(7, this.zoom * (distance / pinch)));
       }
       pinch = distance;
     });
@@ -870,7 +740,6 @@ export class TasteGraph {
 
   destroy() {
     this.stop();
-    clearInterval(this.bgTimer);
     this._resizeObserver.disconnect();
   }
 }

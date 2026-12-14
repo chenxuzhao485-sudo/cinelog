@@ -5,8 +5,8 @@
  */
 
 let KEY = "cinelog.seen.v2";
-const MAX_ENTRIES = 600;
-const TTL = 14 * 24 * 3600 * 1000; // 14 天后忘记
+const MAX_ENTRIES = 2400;
+const TTL = 45 * 86400000;
 
 let map = {};
 export function useViewer(user) {
@@ -21,18 +21,16 @@ export function useViewer(user) {
 let timer = 0;
 function persist() {
   clearTimeout(timer);
-  timer = setTimeout(() => {
-    try {
-      const now = Date.now();
-      const rows = Object.entries(map)
-        .filter(([, v]) => v && now - v.t < TTL)
-        .sort((a, b) => b[1].t - a[1].t)
-        .slice(0, MAX_ENTRIES);
-      localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(rows)));
-    } catch {
-      /* 配额满了就算了 */
-    }
-  }, 2000);
+  timer = setTimeout(flush, 800);
+}
+function flush() {
+  clearTimeout(timer);
+  try {
+    const rows = Object.entries(map).filter(([,v]) => v && Date.now()-v.t < TTL)
+      .sort((a,b) => b[1].t-a[1].t).slice(0,MAX_ENTRIES);
+    map = Object.fromEntries(rows);
+    localStorage.setItem(KEY, JSON.stringify(map));
+  } catch { /* 存储受限时保留内存记录 */ }
 }
 
 /** 卡片真的发到用户眼前了，记一次 */
@@ -43,7 +41,17 @@ export function noteSeen(key) {
   persist();
 }
 
-/** 最近 14 天里被刷到过几次 */
+// 快速刷新或关闭时，不丢掉最后几秒的曝光记录。
+if (typeof window !== "undefined") window.addEventListener("pagehide", flush);
+
+export function seenRecently(key) {
+  const record = map[key];
+  if (!record) return false;
+  const days = record.c >= 3 ? 30 : record.c === 2 ? 7 : 3;
+  return Date.now() - record.t < days * 86400000;
+}
+
+/** 最近 45 天里被刷到过几次 */
 export function seenCount(key) {
   const rec = key ? map[key] : null;
   if (!rec) return 0;

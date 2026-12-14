@@ -28,7 +28,7 @@ import {
 } from "./reco.js";
 import { featuresOf } from "./store.js";
 import { galaxyOf, isAnimeEntry } from "./kind.js";
-import { seenCount } from "./impressions.js";
+import { seenCount, seenRecently } from "./impressions.js";
 
 const DETAIL_TTL = 60 * 60 * 1000;
 
@@ -202,10 +202,7 @@ export class FeedEngine {
         this.collect(taste),
         this.buildExploreCards(taste, names, limit),
       ]);
-      // 刷到过很多次还没反应的先不推；放宽模式下阈值逐级提高
-      const relax = this.relax || 0;
-      const seenLimit = relax >= 2 ? Infinity : relax === 1 ? 8 : 3;
-      const candidates = rawCandidates.filter((item) => seenCount(item.key) < seenLimit);
+      const candidates = rawCandidates.filter(item => !seenRecently(item.key));
       if (!candidates.length) return exploreCards.slice(0,limit).map(c => {
         this.shown.add(c.item.key);
         return {...c, explore:true};
@@ -342,7 +339,7 @@ export class FeedEngine {
 
     // 探索位也要遵守当前的刷片范围，否则选了「电影」还是会冒出剧集
     const kind = this.kind || "all";
-    const types = kind === "movie" ? ["movie"] : kind === "tv" ? ["tv"] : ["movie", "tv"];
+    const types = kind === "movie" ? ["movie"] : kind === "all" ? ["movie", "tv"] : ["tv"];
 
     const discovered = await this.safe(
       () =>
@@ -350,7 +347,7 @@ export class FeedEngine {
           genres.flatMap((g) =>
             types.map((type) => ({
               type,
-              genreIds: kind === "anime" ? [16] : [g.id],
+              genreIds: kind === "anime" ? [...new Set([16,g.id])] : [g.id],
               sort: "vote_average.desc",
               maxVotes: EXPLORE.maxBatchVotes,
               keyword: "",
@@ -366,7 +363,7 @@ export class FeedEngine {
         if (exclude.has(item.key)) return false;
         if ((item.votes || 0) < 50) return false;
         if ((item.vote || 0) < 6.3) return false; // 探索位也别推烂片
-        if (seenCount(item.key) >= 2) return false; // 刷过两次的别再占探索位
+        if (seenRecently(item.key)) return false;
         if (kind === "movie" && item.type !== "movie") return false;
         if (kind === "tv" && item.type !== "tv") return false;
         // 电影 / 剧集里排除「日式动画」；非日式动画（小黄人、迪士尼）留在电影里
@@ -467,24 +464,24 @@ export class FeedEngine {
       buckets.push(...trending.items, ...topMovie.items, ...topTv.items);
     } else {
       // 主路线：轮换口味类型 + 页号前进，保证候选池一直在补新片
-      const allGenres = topGenres(taste, 6);
-      this.genreRotate = ((this.genreRotate || 0) + 3) % Math.max(1, allGenres.length);
-      const rotated = [...allGenres.slice(this.genreRotate), ...allGenres.slice(0, this.genreRotate)];
-      const top = rotated.slice(0, 2);
-      this.pageCursor = this.pageCursor || {};
-
-      // 每种类型取连续 2 页（每页 20 条），游标每批前进 2 页。
-      // 取 3 页 × 3 个类型时一次要打 18 个 discover，光下行就 200KB+，没必要
+      // 轮流查每一个偏好类型，单个类型即一条召回路径。
+      const allGenres = topGenres(taste, taste.genres.size);
+      const cursorKey = "cinelog.cursor.v1:" + this.recentNs() + ":" + this.kind;
+      let cursor = {};
+      try { cursor = JSON.parse(localStorage.getItem(cursorKey)) || {}; } catch {}
+      const offset = (Number(cursor.offset) || 0) % allGenres.length;
+      const top = allGenres.concat(allGenres).slice(offset, offset + Math.min(2, allGenres.length));
+      cursor.offset = (offset + top.length) % allGenres.length;
       const discoverList = top.flatMap((g) => {
         const k = String(g.id);
-        let p1 = this.pageCursor[k] || 1 + Math.floor(Math.random() * 6);
+        let p1 = Number(cursor[k]) || 1;
         const pages = [p1, p1 + 1];
         p1 += 2;
-        this.pageCursor[k] = p1 > 40 ? 1 : p1;
+        cursor[k] = p1 > 100 ? 1 : p1;
         const tvGenre = {878:10765,14:10765,28:10759}[g.id] || g.id;
         return pages.flatMap((page) => [
           { type: "movie", genreIds: [g.id], sort: "popularity.desc", page },
-          { type: "tv", genreIds: [tvGenre], sort: "popularity.desc", page },
+          { type: "tv", genreIds: this.kind === "anime" ? [...new Set([16,tvGenre])] : [tvGenre], sort: "popularity.desc", page },
         ].filter(r => this.kind === "all" || r.type === (this.kind === "anime" ? "tv" : this.kind)));
       });
 
@@ -494,9 +491,16 @@ export class FeedEngine {
         !String(e.key).startsWith("anilist:") && entryWeight(e) > 0 &&
         (taste.positive < 15 || e.rating >= 8 || e.favorite)
       ), taste.positive >= 15 ? 1 : 2);
-      if (taste.positive >= 15 && seeds.length && discoverList.length > 1) {
-        const extraPage = discoverList.findIndex((r,i) => i > 0 && r.type === discoverList[0].type);
-        if (extraPage > 0) discoverList.splice(extraPage,1);
+      // 用一个单关键词查询替换一页，不额外增加 discover 调用。
+      const keywords = [...taste.keywords].filter(([id]) => /^\d+$/.test(id))
+        .sort((a,b) => b[1]-a[1]).slice(0,24);
+      if (keywords.length && discoverList.length > 1) {
+        const turn = Number(cursor.keywordTurn) || 0;
+        const keyword = keywords[turn % keywords.length][0];
+        const type = this.kind === "movie" || (this.kind === "all" && turn%2===0) ? "movie" : "tv";
+        discoverList[discoverList.length-1] = { type, keyword, page:1,
+          genreIds:this.kind === "anime" ? [16] : [] };
+        cursor.keywordTurn = turn+1;
       }
       const relatedList = seeds.map((s) => ({ type: s.type, id: s.id, mode: "recommendations" }));
 
@@ -511,16 +515,21 @@ export class FeedEngine {
         relatedList.length ? this.safe(() => this.tmdb.relatedBatch(relatedList), []) : Promise.resolve([]),
         this.safe(() => this.tmdb.discoverBatch(discoverList), []),
       ]);
+      if (!discovered.length) for (const g of top) cursor[g.id] = 1;
+      if (!this.lastError) {
+        try { localStorage.setItem(cursorKey, JSON.stringify(cursor)); } catch {}
+      }
       buckets.push(...related, ...discovered);
     }
 
     const kind = this.kind || "all";
     const relax = this.relax || 0;
 
-    // 动漫：按页游标翻，抽空后换排序、再抽空就不限国籍地放宽
+    // 动漫独立翻页，避免重新登录后回到同几页。
     if (kind === "anime") {
-      this.animeCursor = this.animeCursor || 1 + Math.floor(Math.random() * 6);
-      const p = this.animeCursor;
+      const key = "cinelog.animePage:" + this.recentNs();
+      let p = this.animeCursor || 1;
+      try { p = Number(localStorage.getItem(key)) || p; } catch {}
       const pages = [p, p + 1, p + 2];
       this.animeCursor = p + 3 > 60 ? 1 : p + 3;
 
@@ -535,64 +544,17 @@ export class FeedEngine {
           ),
         );
       }
-      if (relax >= 2) {
-        // 日式的不够了，就把「各国动画剧集」也算进来，别停在这儿
-        jobs.push(
-          this.safe(() => this.tmdb.discover({ type: "tv", genreIds: [16], page: pages[1] }), { items: [] }),
-        );
-      }
+
       const found = await Promise.all(jobs);
+      if (found.some(r => r.items.length)) {
+        try { localStorage.setItem(key,String(this.animeCursor)); } catch {}
+      }
       for (const r of found) buckets.push(...r.items);
     }
-    const minVotes = relax >= 2 ? 20 : relax === 1 ? 80 : 150;
-    const minVote = relax >= 2 ? 5.5 : relax === 1 ? 6 : 6.5;
-
-    let list = dedupe(
-      buckets.filter((item) => {
-        if (!item || !item.key) return false;
-        if (exclude.has(item.key)) return false;
-        if ((item.votes || 0) < minVotes) return false;
-        if ((item.vote || 0) > 0 && item.vote < minVote) return false;
-        return true;
-      }),
-    );
-
-    // 源头去重：已经刷到过的片不进候选池，这样它连排序都参与不了
-    const unseen = list.filter((item) => seenCount(item.key) === 0);
-    if (relax >= 2) {
-      // 放宽模式下不再按"刷过没"筛，池子不够就是不够
-    } else if (unseen.length >= 30) {
-      list = unseen;
-    } else {
-      const lightly = list.filter((item) => seenCount(item.key) < (relax === 1 ? 8 : 3));
-      if (lightly.length) list = lightly;
-    }
-
-    const byKind = (arr) => {
-      // 电影包含所有电影（动画电影也算），动漫只收番剧
-      if (kind === "movie") return arr.filter((x) => x.type === "movie");
-      if (kind === "tv") return arr.filter((x) => x.type === "tv" && !isAnimeEntry(x));
-      if (kind === "anime") {
-        // 日式不够时，退一步接受「任意国籍的动画剧集」
-        return arr.filter(
-          (x) => isAnimeEntry(x) || (relax >= 2 && x.type === "tv" && (x.genreIds || []).includes(16)),
-        );
-      }
-      return arr;
-    };
-
+    // 热度和评分只影响排名，允许低票数、新上映作品入选。
+    const byKind = arr => arr.filter(item => kind === "all" || galaxyOf(item) === kind);
+    const list = dedupe(buckets.filter(item => item?.key && !exclude.has(item.key) && !seenRecently(item.key)));
     let out = byKind(list);
-
-    // 只留「属于你爱看的类型」的片（探索位另算，不受此限）
-    const favIds = new Set(topGenresList.map((g) => String(g.id)));
-    if (favIds.size) {
-      const narrowed = out.filter((x) => {
-        const ids = (x.genreIds || []).map(String);
-        return ids.some((id) => favIds.has(id));
-      });
-      // 命中太少就用放宽的结果，别让「刷到底」变成常态
-      if (narrowed.length >= 12) out = narrowed;
-    }
 
     if (typeof window !== "undefined") {
       window.__feedDiag = {
@@ -601,27 +563,6 @@ export class FeedEngine {
         afterKind: byKind(list).length,
         afterFav: out.length,
       };
-    }
-
-    // 这个范围刷完了（候选全被 shown 排除）→ 允许重复，但绝不推片库里已有的
-    if (!out.length) {
-      const again = dedupe(
-        buckets.filter((item) => {
-          if (!item || !item.key) return false;
-          if (library.has(item.key)) return false;
-          if ((item.votes || 0) < 20) return false;
-          if ((item.vote || 0) > 0 && item.vote < 5.8) return false;
-          return true;
-        }),
-      );
-      const againKind = byKind(again);
-      // 兜底也必须是你爱看的类型，否则宁可空着让下面的通用兜底处理
-      out = favIds.size
-        ? againKind.filter((x) => {
-            const ids = (x.genreIds || []).map(String);
-            return ids.some((id) => favIds.has(id));
-          })
-        : againKind;
     }
 
     // 还是空（这个范围的候选本来就不多）→ 直接按范围拉一批热门，保证有片可刷
@@ -643,8 +584,8 @@ export class FeedEngine {
           ),
         ),
       );
-      out = byKind(dedupe(generic.flatMap((r) => r.items).filter((x) => x && x.key && !library.has(x.key))));
-      this.shown.clear();
+      out = byKind(dedupe(generic.flatMap((r) => r.items).filter(x =>
+        x?.key && !exclude.has(x.key) && !seenRecently(x.key))));
     }
 
     return out;

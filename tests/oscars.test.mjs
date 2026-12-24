@@ -47,7 +47,7 @@ test("复用片库并隔离账号，防止再次标记时删除记录",()=>{
   const saved=new Map();
   globalThis.localStorage={getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)};
   const handlers={};
-  const root={querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v,scrollIntoView(){}};
+  const root={querySelector:()=>({focus(){},scrollIntoView(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v,scrollIntoView(){}};
   store.load("a");
   const item=all[0].item;
   store.toggle(item,"wish");
@@ -58,12 +58,39 @@ test("复用片库并隔离账号，防止再次标记时删除记录",()=>{
   for(let i=0;i<2;i++) handlers.click({target:{closest:()=>button}});
   assert.equal(store.get(item.key).note,"keep");
   assert.equal(store.get(item.key).status,"watched");
-  assert.match(root.innerHTML,/✓ 已通关/);
+  assert.match(root.innerHTML,/os-node os-done/);
   store.load("b");render();
-  assert.doesNotMatch(root.innerHTML,/✓ 已通关/);
+  assert.doesNotMatch(root.innerHTML,/os-node os-done/);
   store.load("a");render();
-  assert.match(root.innerHTML,/✓ 已通关/);
+  assert.match(root.innerHTML,/os-node os-done/);
   store.remove(item.key);render();
-  assert.doesNotMatch(root.innerHTML,/✓ 已通关/);
+  assert.doesNotMatch(root.innerHTML,/os-node os-done/);
   delete globalThis.localStorage;
+});
+
+test("地图按关数折返，切换片单与地图、选择任意关卡、完成一届",async()=>{
+  const {layout}=await import("../js/oscar-map.js");
+  for (const e of editions) for (const mobile of [true,false]) {
+    const {points,links,width,height}=layout(e.films.length,mobile);
+    assert.equal(points.length,e.films.length);
+    assert.equal(links.length,e.films.length-1);
+    for (const {x,y} of points) assert(x>25 && x<width-25 && y>26 && y<height-40);
+  }
+  const handlers={};
+  const root={querySelector:()=>({focus(){},scrollIntoView(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v,scrollIntoView(){}};
+  const data=new Map();
+  const fake={ns:"x",all:()=>[...data.values()],get:k=>data.get(k),toggle:(item,status)=>data.set(item.key,{key:item.key,status})};
+  const render=mountChallenge(root,fake,()=>{});
+  const click=dataset=>handlers.click({target:{closest:()=>({dataset,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
+  render();
+  assert(root.innerHTML.includes('os-map'));
+  click({level:all[3].item.key});
+  assert(root.innerHTML.includes('data-mark="'+all[3].item.key+'"'));
+  click({mode:true});
+  assert(root.innerHTML.includes('os-grid'));
+  click({mode:true});
+  for (const f of editions[0].films) click({mark:f.item.key});
+  assert(root.innerHTML.includes('第 98 届已集齐'));
+  click({go:"1"});
+  assert(root.innerHTML.includes('第 11 关'));
 });

@@ -6,6 +6,12 @@
 
 ---
 
+## 3.6.0 · 2026-12-24
+
+新增「闯关」页。奥斯卡最佳影片挑战涵盖第 98 届到第 1 届，获奖和提名共 621 关。按片库的电影 ID 计算进度，可跳届、补片和查看详情。返回发现页时更新推荐队列。
+
+片单来源为 [奥斯卡历届典礼](https://www.oscars.org/oscars/ceremonies) 与 [film-awards-api](https://github.com/mattgrosso/film-awards-api)，海报来自 TMDB。第一届按最佳影片前身 Outstanding Picture 统计，独立的 Unique and Artistic Picture 不计入。
+
 ## 3.5.3 · 2026-12-24
 
 搜索页默认收起筛选，已选条件可以逐项移除。按片名查询时保留作品范围，返回浏览后恢复筛选。快速切换时只显示最后一次请求的结果。

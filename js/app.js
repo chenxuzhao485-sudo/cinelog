@@ -126,6 +126,7 @@ async function startShared() {
   engine.detailInterest = new Map();
   hideGate();
   updateRoleBadge();
+  if (location.hash === "#/challenge") setView("challenge");
 
   // 先用本地缓存立刻渲染，云端数据在后台拉，不挡首屏
   const syncing = (async () => {
@@ -405,8 +406,25 @@ function placeFeedMenu() {
   menu.style.top = `${rect.bottom - base.top + 8}px`;
 }
 
+let challengeModule;
+function showChallenge() {
+  const root = qs("#view-challenge");
+  if (!challengeModule) {
+    root.innerHTML = '<p class="status" role="status">正在载入历届片单…</p>';
+    challengeModule = import("./oscars.js").then(({ mountChallenge }) => mountChallenge(root,store,toast));
+  }
+  challengeModule.then(render => {
+    if (app.view === "challenge") render();
+  }).catch(err => {
+    console.error("闯关载入失败",err);
+    challengeModule = null;
+    root.innerHTML = '<button class="btn" type="button">片单载入失败，点击重试</button>';
+    root.querySelector("button").onclick = showChallenge;
+  });
+}
+
 function setView(name) {
-  if (!["feed", "library", "search", "person", "taste"].includes(name)) name = "feed";
+  if (!["feed", "library", "search", "person", "taste", "challenge"].includes(name)) name = "feed";
   if (name === "person" && app.view !== "person") app.person.from = app.view;
   app.view = name;
   for (const el of qsa(".view")) el.hidden = el.id !== `view-${name}`;
@@ -417,6 +435,7 @@ function setView(name) {
   if (kindMenu) setFeedMenu(name === "feed" && feedMenuOpen);
 
   if (name === "library") renderLibrary();
+  if (name === "challenge") showChallenge();
   if (name === "taste") {
     ensureTaste();
   } else {
@@ -424,7 +443,11 @@ function setView(name) {
     app.taste.graph?.stop();
   }
   if (name === "search" && !app.search.items.length) runSearch({ reset: true });
-  if (name === "feed" && !app.feed.cards.length) refreshFeed(true);
+  if (name === "feed") {
+    // 其他页面（包括闯关）标记的作品可能仍在预加载的队列中。
+    reconcileFeed();
+    if (!app.feed.cards.length && !app.feed.loading) refreshFeed(true);
+  }
   location.hash = `#/${name}`;
 }
 
@@ -2023,6 +2046,7 @@ async function importJson(file) {
 
 function bindStore() {
   store.on(() => {
+    if (app.view === "challenge") showChallenge();
     if (app.view === "library") renderLibrary();
     if (app.view === "taste" && app.taste.graph) {
       // 后台回填时 store 会连续变化几百次，逐次重建会把画布刷空——

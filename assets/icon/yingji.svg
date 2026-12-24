@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>影迹</title>
+  <defs>
+    <linearGradient id="trail" x2="0" y2="1">
+      <stop stop-color="#e0e9ff"/><stop offset="1" stop-color="#8195bc"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".3" y1=".2" x2=".7" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#c7d7f4"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#trail)" d="M5 19Q5 15 9 13L24 6Q19 10 17 18L10 50Q9 54 11 57L8 55Q5 53 5 49Z"/>
+  <path fill="url(#light)" d="M23 17C24 10 28 8 34 11L57 25Q65 30 57 36L23 56C17 59 14 56 16 49Z"/>
+</svg>

@@ -221,21 +221,29 @@
 
   <!-- ================= 搜索 ================= -->
   <section class="view" id="view-search" role="tabpanel" aria-label="搜索" hidden>
-    <h1 class="view-title">搜索</h1>
-    <form class="searchbar" id="searchForm" autocomplete="off">
-      <input class="searchbar__input" id="searchInput" type="search" placeholder="搜索电影、剧集或动漫" aria-label="搜索片名" />
-      <button class="btn btn--primary" type="submit">搜索</button>
+    <form class="searchbar" id="searchForm" autocomplete="off" role="search">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input class="searchbar__input" id="searchInput" type="search" placeholder="搜索电影、剧集或动漫" aria-label="搜索片名" enterkeyhint="search" />
+      <button type="submit" aria-label="搜索"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
     </form>
 
     <div id="recentQueries" hidden></div>
-    <div class="segmented" id="searchSeg">
+    <div class="search-tools">
+    <div class="segmented" id="searchSeg" role="group" aria-label="作品类别">
       <button class="seg" data-stype="multi" aria-pressed="true">全部</button>
       <button class="seg" data-stype="movie" aria-pressed="false">电影</button>
       <button class="seg" data-stype="tv" aria-pressed="false">剧集</button>
       <button class="seg" data-stype="anime" aria-pressed="false">动漫</button>
     </div>
 
-    <div class="filter-panel" id="searchFilters" aria-label="筛选"></div>
+      <button type="button" id="filterToggle" aria-expanded="false" aria-controls="searchFilters">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+        筛选
+      </button>
+      <button type="button" id="exitQuery" hidden>返回浏览</button>
+    </div>
+    <div id="searchFilters" role="group" aria-label="筛选条件" hidden></div>
+    <div id="activeFilters" aria-label="已选条件" hidden></div>
 
     <p class="status" id="searchStatus" role="status"></p>
     <div class="grid posters" id="searchGrid"></div>

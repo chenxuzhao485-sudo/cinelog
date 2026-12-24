@@ -990,8 +990,12 @@ async function buildTagPool(s) {
   return merged;
 }
 
+let searchSequence = 0;
 async function runSearch({ reset = false, more = false, page = 0 } = {}) {
+  const request = ++searchSequence;
   if (reset) {
+    renderSearchFilters();
+    qs("#searchPager").hidden = true;
     app.search.page = 1;
     app.search.items = [];
     const grid = qs("#searchGrid");
@@ -1022,29 +1026,27 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       // 排序：搜索页的三个选项映射到 AniList 的本地排序键
       const sortKey = s.sort === "vote_average.desc" ? "score" : s.sort === "primary_release_date.desc" ? "year" : "popularity";
       const data = await queryTag(tagId, s.page, { sort: sortKey });
+      if (request !== searchSequence) return;
 
       // 用 TMDB 补中文标题和海报（一次批量请求）
       const enriched = await enrichWithTmdb(data.items, (reqs) => api.tmdbBatch(reqs)).catch(() => data.items);
 
+      if (request !== searchSequence) return;
       s.items = enriched;
       s.totalPages = data.totalPages;
       if (status) {
-        status.textContent = data.total
-          ? `共 ${data.total >= 5000 ? "5000+" : data.total} 部 · ${tagLabel}（AniList 数据源）`
-          : `${tagLabel} 这一类暂时没有结果`;
+        status.textContent = enriched.length ? "" : `${tagLabel} 这一类暂时没有结果`;
       }
-      if (status && status.dataset.filter) {
-      status.textContent = `【${status.dataset.filter}】` + (status.textContent || "");
-    }
-
-    renderSearchGrid();
+      renderSearchGrid();
       renderPager();
       return;
     }
     let res;
     if (s.q.trim()) {
       // 搜关键词时不吃类型/地区/语言/年份的筛选：搜的是"片名"，不是"筛片单"
-      res = await tmdb.search(s.q.trim(), { type: "multi", page: s.page });
+      const type = s.type;
+      res = await tmdb.search(s.q.trim(), { type: type === "anime" ? "tv" : type, page: s.page });
+      if (type === "anime" || type === "tv") res.items = res.items.filter(item => galaxyOf(item) === type);
     } else {
       if (pruneGenres()) renderSearchFilters();
       const isAnime = s.type === "anime";
@@ -1055,9 +1057,10 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       if (s.tags?.size) {
         keywordIds = await resolveTagKeywords([...s.tags], (path, params) => tmdb.get(path, params));
       }
+      if (request !== searchSequence) return;
       const extraKw = s.keywordId ? String(s.keywordId) : "";
-  const mergedKeywords = [...keywordIds.map(String), extraKw].filter(Boolean);
-  const keywordParam = mergedKeywords.length ? mergedKeywords.join("|") : "";
+      const mergedKeywords = [...keywordIds.map(String), extraKw].filter(Boolean);
+      const keywordParam = mergedKeywords.join("|");
 
       const failures = [];
       const results = await Promise.all(
@@ -1086,31 +1089,31 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
       );
       // 全都失败才是真错误，别伪装成「没有找到」
       if (failures.length && failures.length === results.length) throw failures[0];
+      const items = results.flatMap(r => r.items);
+      if (results.length > 1) {
+        const rank = s.sort === "vote_average.desc" ? "vote" : s.sort === "primary_release_date.desc" ? "year" : "popularity";
+        items.sort((a,b) => (b[rank] || 0) - (a[rank] || 0));
+      }
       res = {
-        items: results.flatMap((r) => r.items).sort((a, b) => (b.popularity || 0) - (a.popularity || 0)),
+        items,
         totalPages: Math.max(...results.map((r) => r.totalPages || 0), 1),
       };
     }
 
+    if (request !== searchSequence) return;
     s.items = res.items;
     s.totalPages = res.totalPages || 1;
-
     if (status) {
-      const activeFilter = s.networkLabel
-        ? `平台：${s.networkLabel}`
-        : s.keywordLabel
-          ? `系列：${s.keywordLabel}`
-          : "";
-      status.dataset.filter = activeFilter;
       status.textContent = s.items.length
-        ? `共 ${s.items.length} 条${s.q ? `与「${s.q}」相关（搜索已忽略筛选）` : "结果"}${!s.q && currentGenreIds().length ? "（已按分类筛选）" : ""}`
-        : "没有找到，换个关键词或放宽筛选试试。";
+        ? (s.q ? "「" + s.q + "」的搜索结果" : "")
+        : s.page < s.totalPages ? "本页没有匹配作品，可以试试下一页。" : "没有找到，换个片名或放宽筛选试试。";
     }
 
     renderSearchGrid();
 
     renderPager();
   } catch (err) {
+    if (request !== searchSequence) return;
     if (status) {
       status.classList.add("status--err");
       status.textContent = err.message || "检索失败";
@@ -1156,18 +1159,6 @@ function renderPager() {
     btn("下一页", cur + 1, { disabled: cur === total }),
     btn("尾页", total, { disabled: cur === total }),
   ].join("");
-}
-/** 渲染搜索的细分标签（按当前类型给对应的那组） */
-function renderTagChips() {
-  const box = qs("#searchTags");
-  if (!box) return;
-  const list = tagsForScope(app.search.type);
-  box.innerHTML = list
-    .map(
-      (t) =>
-        `<button class="chip" type="button" data-tag="${t.id}" aria-pressed="${app.search.tags.has(t.id)}">${t.label}</button>`,
-    )
-    .join("");
 }
 /** 只重画结果网格（标记状态变化时用，避免重新发请求） */
 function renderSearchGrid() {
@@ -2271,44 +2262,75 @@ function bindEvents() {
     setView("search");
   });
 
-  // 搜索细分标签：插在「全部/电影/剧集/动漫」下面
-  const searchSeg = qs("#searchSeg");
-  if (searchSeg && !qs("#searchTags")) {
-    const box = document.createElement("div");
-    box.id = "searchTags";
-    box.className = "genre-chips";
-    box.setAttribute("aria-label", "细分标签");
-    box.style.marginTop = "10px";
-    box.style.flexWrap = "wrap";
-    box.style.gap = "8px";
-    searchSeg.insertAdjacentElement("afterend", box);
+  const toggle = qs("#filterToggle");
+  const panel = qs("#searchFilters");
+  function expandFilters(open) {
+    toggle.setAttribute("aria-expanded",String(open));
+    panel.hidden = !open;
   }
-  renderTagChips();
-  qs("#searchTags")?.addEventListener("click", (event) => {
-    const chip = event.target.closest("[data-tag]");
-    if (!chip) return;
-    const id = chip.dataset.tag;
-    if (app.search.tags.has(id)) app.search.tags.delete(id);
-    else app.search.tags.add(id);
-    chip.setAttribute("aria-pressed", String(app.search.tags.has(id)));
-    runSearch({ reset: true });
+  toggle.onclick = () => expandFilters(panel.hidden);
+  panel.addEventListener("keydown", event => {
+    if (event.key === "Escape") { expandFilters(false); toggle.focus(); }
+  });
+  qs("#exitQuery").onclick = () => {
+    qs("#searchInput").value = "";
+    app.search.q = "";
+    recent.hidden = true;
+    runSearch({reset:true});
+    qs("#filterToggle").focus();
+  };
+  qs("#searchInput").addEventListener("input", event => {
+    if (!event.target.value && app.search.q) {
+      app.search.q = "";
+      runSearch({reset:true});
+    }
+  });
+  panel.addEventListener("change", event => {
+    const field = event.target;
+    const key = field.dataset.fkey;
+    if (!key) return;
+    const s = app.search;
+    if (key === "tag") {
+      if (s.type === "anime") {
+        s.tags.clear();
+        s.country = s.year = "";
+      }
+      if (field.value) s.tags.add(field.value);
+    } else s[key] = field.value;
+    runSearch({reset:true});
+    panel.querySelector('[data-fkey="'+key+'"]')?.focus({preventScroll:true});
+  });
+  qs("#activeFilters").addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const s = app.search;
+    const key = button.dataset.remove;
+    if (key === "all") clearSearchFilters();
+    else if (key === "tag") s.tags.delete(button.dataset.tag);
+    else if (key === "networkId" || key === "keywordId") {
+      s[key] = "";
+      s[key.replace("Id","Label")] = "";
+    } else s[key] = key === "sort" ? FILTER_SORTS[0][0] : "";
+    runSearch({reset:true});
+    toggle.focus({preventScroll:true});
   });
   for (const seg of qsa("#searchSeg .seg")) {
     seg.addEventListener("click", () => {
-      for (const other of qsa("#searchSeg .seg")) other.setAttribute("aria-pressed", "false");
-      seg.setAttribute("aria-pressed", "true");
-      app.search.type = seg.dataset.stype;
-      if (app.search.type === "anime") app.search.genre = "";
-      pruneGenres();
-      // 标签跟着范围走：清掉当前范围不适用的，再重画
-      for (const id of [...app.search.tags]) {
-        if (!tagsForScope(app.search.type).some((t) => t.id === id)) app.search.tags.delete(id);
+      const s = app.search;
+      if (s.type === seg.dataset.stype) return;
+      s.type = seg.dataset.stype;
+      if (s.type === "anime") {
+        s.genre = s.lang = s.keywordId = s.keywordLabel = "";
       }
-      renderSearchFilters();
-      renderTagChips();
-      runSearch({ reset: true });
+      if (s.type !== "tv") s.networkId = s.networkLabel = "";
+      pruneGenres();
+      for (const id of s.tags) {
+        if (!tagsForScope(s.type).some(t => t.id === id)) s.tags.delete(id);
+      }
+      runSearch({reset:true});
     });
   }
+  renderSearchFilters();
 
   // 详情页的「平台 / 系列」徽章：点了直接搜，并记成刷片偏好
   qs("#modal")?.addEventListener("click", (event) => {
@@ -2321,7 +2343,7 @@ function bindEvents() {
 
     closeModal();
     app.search.q = "";
-    app.search.tags = new Set();
+    clearSearchFilters();
     app.search.keywordId = keywordId;
     app.search.keywordLabel = keywordId ? label : "";
     app.search.networkId = networkId;
@@ -2330,8 +2352,9 @@ function bindEvents() {
     app.search.page = 1;
     const input = qs("#searchInput");
     if (input) input.value = "";
+    app.search.items = [];
+    recent.hidden = true;
     setView("search");
-    runSearch({ reset: true });
 
     // 系列（有关键词 id）同时作为刷片偏好，推荐会照顾这个系列
     if (keywordId) {
@@ -2341,20 +2364,6 @@ function bindEvents() {
     } else {
       toast(`已按「${label}」筛选剧集`);
     }
-  });
-
-  qs("#searchFilters").addEventListener("click", (event) => {
-    if (event.target.closest("#btnResetFilters")) {
-      app.search = { ...app.search, genre: "", country: "", lang: "", year: "", sort: "popularity.desc" };
-      renderSearchFilters();
-      runSearch({ reset: true });
-      return;
-    }
-    const opt = event.target.closest("[data-fkey]");
-    if (!opt) return;
-    app.search[opt.dataset.fkey] = opt.dataset.value;
-    renderSearchFilters();
-    runSearch({ reset: true });
   });
 
   qs("#searchPager")?.addEventListener("click", (event) => {
@@ -2445,16 +2454,9 @@ const FILTER_LANGS = [
 
 const FILTER_SORTS = [["popularity.desc", "热度"], ["vote_average.desc", "评分"], ["primary_release_date.desc", "最新"]];
 
-function filterRow(label, key, options, active) {
-  const opts = options
-    .map(
-      ([value, text]) =>
-        `<button class="filter-opt" data-fkey="${key}" data-value="${escapeHtmlText(value)}" aria-pressed="${
-          String(active || "") === String(value) ? "true" : "false"
-        }">${escapeHtmlText(text)}</button>`,
-    )
-    .join("");
-  return `<div class="filter-row"><span class="filter-row__label">${label}</span><div class="filter-row__opts">${opts}</div></div>`;
+function clearSearchFilters() {
+  Object.assign(app.search, {genre:"",country:"",lang:"",year:"",sort:FILTER_SORTS[0][0],
+    keywordId:"",keywordLabel:"",networkId:"",networkLabel:"",tags:new Set()});
 }
 
 function renderSearchFilters() {
@@ -2482,14 +2484,61 @@ function renderSearchFilters() {
   const thisYear = new Date().getFullYear();
   const years = [["", "全部"], ...Array.from({ length: 28 }, (_, i) => String(thisYear - i)).map((y) => [y, y])];
 
-  box.innerHTML = [
-    filterRow("类型", "genre", genres, s.genre),
-    filterRow("地区", "country", FILTER_REGIONS, s.country),
-    filterRow("语言", "lang", FILTER_LANGS, s.lang),
-    filterRow("年份", "year", years, s.year),
-    filterRow("排序", "sort", FILTER_SORTS, s.sort),
-    '<div class="filter-row filter-row--action"><button class="filter-reset" id="btnResetFilters" type="button">清空筛选</button></div>',
-  ].join("");
+  const byName = !!s.q.trim();
+  const toggle = qs("#filterToggle");
+  const active = qs("#activeFilters");
+  for (const seg of qsa("#searchSeg .seg")) {
+    seg.setAttribute("aria-pressed", String(seg.dataset.stype === s.type));
+  }
+  toggle.hidden = byName;
+  qs("#exitQuery").hidden = !byName;
+  if (byName) {
+    toggle.setAttribute("aria-expanded","false");
+    box.hidden = active.hidden = true;
+    return;
+  }
+  active.replaceChildren();
+  box.replaceChildren();
+  function chip(key, label, tag) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.remove = key;
+    if (tag) b.dataset.tag = tag;
+    b.textContent = label;
+    if (key !== "all") b.setAttribute("aria-label","移除" + label);
+    active.append(b);
+  }
+  function field(name,key,opts,value=s[key]) {
+    const label = document.createElement("label");
+    label.textContent = name;
+    const select = document.createElement("select");
+    select.dataset.fkey = key;
+    for (const [id,text] of opts) {
+      const chosen = id === value;
+      const zh = ({"Sci-Fi & Fantasy":"科幻奇幻","War & Politics":"战争政治"})[text] || text;
+      select.add(new Option(zh,id,false,chosen));
+      if (chosen && id !== opts[0][0] && key !== "tag") chip(key,key === "sort" ? "按"+zh : zh);
+    }
+    label.append(select);
+    box.append(label);
+  }
+  const anime = s.type === "anime";
+  if (!anime && genres.length > 1) field("类型","genre",genres);
+  const tags = tagsForScope(s.type);
+  if (tags.length) field(anime ? "主题" : "主题 · 可多选","tag",
+    [["",anime ? "全部" : "添加主题"],...tags.filter(t=>anime || !s.tags.has(t.id)).map(t=>[t.id,t.label])],
+    anime ? [...s.tags][0] || "" : "");
+  for (const t of tags) if (s.tags.has(t.id)) chip("tag",t.label,t.id);
+  if (!anime || !s.tags.size) {
+    field("地区","country",FILTER_REGIONS);
+    if (!anime) field("语言","lang",FILTER_LANGS);
+    field("年份","year",years);
+  }
+  field("排序","sort",FILTER_SORTS);
+  if (s.networkId) chip("networkId",s.networkLabel);
+  if (s.keywordId) chip("keywordId",s.keywordLabel);
+  active.hidden = !active.childElementCount;
+  if (active.childElementCount > 1) chip("all","清空筛选");
 }
 
 function escapeHtmlText(value) {

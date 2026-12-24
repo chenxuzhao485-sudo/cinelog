@@ -446,23 +446,7 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
-.genre-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
 
-/* 搜索页筛选面板：一行一组，组内单选 */
-.filter-panel { margin: 16px 0 8px; border-top: 1px solid var(--line); }
-.filter-row { display: flex; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
-.filter-row__label { flex: 0 0 46px; padding-top: 4px; font-size: 12.5px; color: var(--muted-2); }
-.filter-row__opts { display: flex; flex-wrap: wrap; gap: 2px 4px; min-width: 0; }
-.filter-opt {
-  padding: 4px 10px; border: 0; background: none; color: var(--muted);
-  font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer;
-  transition: color var(--t) var(--ease), background var(--t) var(--ease);
-}
-.filter-opt:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
-.filter-opt[aria-pressed="true"] { color: var(--text); font-weight: 600; background: rgba(255, 255, 255, 0.12); }
-.filter-row--action { justify-content: flex-end; border-bottom: 0; padding-top: 6px; }
-.filter-reset { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; padding: 4px; }
-.filter-reset:hover { text-decoration: underline; }
 
 /* ---------- 网格 / 卡片 ---------- */
 .grid.posters {
@@ -579,10 +563,10 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 
 /* 按下去的形变：所有可点控件统一手感 */
 .btn:active, .seg:active, .kind-opt:active, .xselect:active,
-.filter-opt:active, .mini-btn:active, .tp-chip:active, .rail-btn:active svg {
+.mini-btn:active, .tp-chip:active, .rail-btn:active svg {
   transform: scale(0.96);
 }
-.btn, .seg, .kind-opt, .xselect, .filter-opt, .mini-btn, .tp-chip {
+.btn, .seg, .kind-opt, .xselect, .mini-btn, .tp-chip {
   transition: transform 0.14s var(--ease), background var(--t) var(--ease), color var(--t) var(--ease);
 }
 .status { color: var(--muted); font-size: 13.5px; min-height: 20px; margin: 14px 0 0; }
@@ -860,8 +844,6 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
   .stats { grid-template-columns: 1fr 1fr; }
   .stat--hero { grid-column: 1 / -1; }
   .stat__xl { font-size: 38px; }
-  .filter-row__label { flex-basis: 40px; font-size: 12px; }
-  .filter-opt { font-size: 12.5px; padding: 4px 8px; }
 }
 
 /* ============================ 登录门 ============================ */
@@ -1550,4 +1532,65 @@ body:not(:has(#view-feed:not([hidden]))) #btnFeedRefresh {display:none}
   .topbar .tab {padding-inline:9px}
   .topbar__inner {padding-inline:12px}
   .topbar__actions .icon-btn {width:36px}
+}
+
+/* 搜索：默认只保留片名和作品范围 */
+#searchForm {
+  display:flex; align-items:center; gap:12px; max-width:none; margin:0;
+  background:#1a1a1e; border:1px solid #ffffff0d; border-radius:18px;
+  padding:5px 7px 5px 18px; transition:border-color .18s;
+}
+#searchForm:focus-within {border-color:#a8c7fa99}
+#searchForm svg, #filterToggle svg {
+  width:21px; height:21px; flex:none; fill:none; stroke:currentColor;
+  stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
+}
+#searchForm > svg {color:#aaaab3}
+#searchInput {
+  padding:0; min-height:44px; background:none; border:0;
+  border-radius:0; box-shadow:none; font-size:17px;
+}
+#searchForm button, .search-tools > button, #activeFilters button {
+  display:inline-flex; align-items:center; justify-content:center;
+  cursor:pointer; border:0; color:var(--text); background:#ffffff10;
+  border-radius:24px; font:inherit; font-size:14px; gap:7px;
+}
+#searchForm button {width:40px; height:40px; background:#ededf2; color:#16161a}
+.search-tools {display:flex; align-items:center; justify-content:space-between; margin:16px 0; gap:6px}
+#searchSeg {background:none; border:none; padding:0; backdrop-filter:none; gap:4px}
+#searchSeg .seg {font-size:15px; padding:0 16px; min-height:40px}
+#searchSeg .seg[aria-pressed=true] {background:#f5f5f7; color:#121215; box-shadow:none}
+.search-tools > button {padding:0 15px; min-height:40px; white-space:nowrap}
+#filterToggle svg {width:18px; height:18px}
+#filterToggle[aria-expanded=true] {color:#c3daff; background:#a8c7fa21}
+#searchFilters {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(138px,1fr)); gap:16px;
+  background:#141416; padding:18px; border-radius:18px; margin-bottom:16px;
+}
+#searchFilters label {display:grid; gap:7px; color:#b8b8c1; font-size:13px; min-width:0}
+#searchFilters select {
+  font:inherit; font-size:15px; color:var(--text); background:#252529;
+  width:100%; min-width:0; min-height:42px; border:0; border-radius:10px; padding:0 10px;
+}
+#activeFilters {display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:12px 0 18px}
+#activeFilters button {padding:0 13px; min-height:36px}
+#activeFilters button:not([data-remove=all])::after {content:"×"; color:#bbc0cc; font-size:17px}
+#activeFilters [data-remove=all] {color:var(--ice); background:none}
+#searchStatus:empty {display:none}
+#searchGrid {scroll-margin-top:calc(var(--topbar-h) + 16px)}
+@media(hover:hover) {
+  .search-tools button:hover,#activeFilters button:hover {background:#ffffff1f; color:white}
+  #searchForm button:hover {background:white}
+}
+@media(max-width:640px) {
+  #searchForm {padding:4px 6px 4px 12px; gap:8px; border-radius:15px}
+  #searchInput {font-size:16px}
+  #searchSeg {gap:0}
+  #searchSeg .seg {font-size:14px; padding:0 clamp(8px,2.8vw,14px); min-height:40px}
+  .search-tools > button {font-size:13px; padding:0 10px; gap:5px}
+  #searchFilters {grid-template-columns:repeat(2,minmax(0,1fr)); padding:14px; gap:12px}
+}
+@media(max-width:360px) {
+  #searchSeg .seg {padding-inline:7px}
+  #filterToggle svg {display:none}
 }

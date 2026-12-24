@@ -247,7 +247,7 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
         <button class="mini-btn" data-status="watched" data-on="${status === "watched" ? 1 : 0}" type="button">看过</button>
         <button class="mini-btn" data-status="wish" data-on="${status === "wish" ? 1 : 0}" type="button">想看</button>
         <button class="mini-btn" data-status="skipped" data-on="${status === "skipped" ? 1 : 0}" type="button">没兴趣</button>
-        ${status ? '<button class="mini-btn" data-status="clear" type="button">清除</button>' : ""}
+        <button class="mini-btn" data-status="clear" type="button">清除</button>
       </div>
 
       <details class="rating-fold"><summary>我的评分 · <span class="rating-num" data-rating-num>${rating > 0 ? `${rating} 分` : "未评"}</span></summary>

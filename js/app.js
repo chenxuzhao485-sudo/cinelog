@@ -1263,7 +1263,8 @@ async function openDetail(key) {
 }
 
 function wireDetail(details) {
-  const box = qs(".modal__box");
+  // 详情节点随影片替换，外层弹窗会复用。
+  const box = qs(".modal__box .detail");
   if (!box) return;
 
   /** 详情 → 可入库的 item（带上推荐特征） */
@@ -1277,8 +1278,10 @@ function wireDetail(details) {
     const entry = store.get(details.key);
     const status = entry?.status || "";
     for (const btn of qsa("[data-status]", box)) {
-      if (btn.dataset.status === "clear") continue;
-      btn.dataset.on = String(btn.dataset.status === status);
+      if (btn.dataset.status === "clear") { btn.hidden = !status; continue; }
+      const active = btn.dataset.status === status;
+      btn.dataset.on = active ? "1" : "0";
+      btn.setAttribute("aria-pressed", String(active));
     }
     const rating = qs("[data-rating]", box);
     const num = qs("[data-rating-num]", box);
@@ -1288,6 +1291,7 @@ function wireDetail(details) {
     if (note && document.activeElement !== note) note.value = entry?.note || "";
   };
 
+  refreshEntry();
   box.addEventListener("click", (event) => {
     const statusBtn = event.target.closest("[data-status]");
     if (statusBtn) {
@@ -1299,9 +1303,7 @@ function wireDetail(details) {
         toast("已清除标记");
         return;
       }
-      const wasSame = entry?.status === status;
-      store.toggle(detailItem(), status);
-      if (wasSame) toast("已取消标记");
+      if (entry?.status !== status) store.toggle(detailItem(), status);
       refreshEntry();
       return;
     }
@@ -1328,6 +1330,7 @@ function wireDetail(details) {
     rating.addEventListener("change", () => {
       if (!store.get(details.key)) store.toggle(detailItem(), "watched");
       store.update(details.key, { rating: Number(rating.value) });
+      refreshEntry();
       toast("评分已保存", "ok");
     });
   }
@@ -1339,6 +1342,7 @@ function wireDetail(details) {
       debounce(() => {
         if (!store.get(details.key)) store.toggle(detailItem(), "watched");
         store.update(details.key, { note: note.value });
+        refreshEntry();
       }, 600),
     );
   }
@@ -1351,6 +1355,7 @@ function wireDetail(details) {
       progress: { season: Number(season?.value) || 1, episode: Number(episode?.value) || 0 },
     });
     const entry = store.get(details.key);
+    refreshEntry();
     toast(`追剧进度：S${entry.progress.season}E${entry.progress.episode}`, "ok");
   };
   if (season) season.addEventListener("change", saveProgress);

@@ -1514,3 +1514,40 @@ button:focus-visible, summary:focus-visible, .card:focus-visible {outline:3px so
 .pick .pick-grid button {min-height:58px;background:linear-gradient(140deg,#ffffff13,#ffffff04)}
 .pick .pick-grid button[aria-pressed=true] {background:#cadaff;color:#10121a}
 @media(max-width:400px){#libSeg .seg {padding-inline:10px}.rail-btn {padding-inline:9px}}
+
+/* 发现页的顶栏仅覆盖剧照，不占用画面高度。 */
+body:has(#view-feed:not([hidden])) .topbar {
+  position:fixed; inset:0 0 auto; background:transparent;
+}
+body:has(#view-feed:not([hidden])) .topbar::before {
+  content:""; position:absolute; inset:0 0 auto; height:calc(100% + 88px);
+  background:linear-gradient(180deg,rgba(4,6,12,.76),rgba(4,6,12,.42) 41%,transparent);
+  pointer-events:none;
+}
+body:has(#view-feed:not([hidden])) .footer {display:none}
+#view-feed {height:100dvh}
+.feed {scrollbar-width:none}
+.feed::-webkit-scrollbar {display:none}
+.feed-card + .feed-card {border:0}
+body:not(:has(#view-feed:not([hidden]))) #btnFeedRefresh {display:none}
+.topbar__actions {gap:0}
+.topbar__actions .icon-btn {
+  position:static; width:42px; height:42px; display:grid; place-items:center;
+  border:0; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
+  color:#ffffffdc; background:transparent; transition:background .2s,color .2s;
+}
+.topbar__actions .icon-btn svg {width:20px;height:20px;stroke-width:1.75}
+.topbar__actions .icon-btn:hover {color:#fff;background:#ffffff19;transform:none}
+@media(min-width:641px) {
+  .topbar .tabs {background:none;box-shadow:none;border:none;backdrop-filter:none;-webkit-backdrop-filter:none;gap:6px}
+  .topbar .tabs__thumb {display:none}
+  .topbar .tab {color:#ffffffbf;font-weight:500;font-size:15px;padding:10px 15px;text-shadow:0 1px 5px #0006}
+  .topbar .tab:hover,.topbar .tab[aria-selected=true] {color:white}
+  .topbar .tab::after {content:"";position:absolute;bottom:1px;width:18px;height:2px;border-radius:2px;background:white;transform:scaleX(0);transition:transform .25s var(--ease)}
+  .topbar .tab[aria-selected=true]::after {transform:scaleX(1)}
+}
+@media(min-width:641px) and (max-width:780px) {
+  .topbar .tab {padding-inline:9px}
+  .topbar__inner {padding-inline:12px}
+  .topbar__actions .icon-btn {width:36px}
+}

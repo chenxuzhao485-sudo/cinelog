@@ -52,7 +52,13 @@ test("buildTaste 累加权重并统计样本", () => {
   ]);
   assert.equal(taste.samples, 2);
   assert.equal(taste.avgRating, 6);
-  assert.ok(taste.genres.get("28") > taste.genres.get("878"));
+  // 低分只进入负向画像，两类共享同一条正向记录。
+  assert.equal(taste.genres.get("28"), taste.genres.get("878"));
+  assert.ok(taste.dislike.get("g:28") > 0);
+  assert.ok(!taste.dislike.has("g:878"));
+  const positive = buildTaste([10,8].map(rating => entry({rating,
+    features: feats({genres:rating === 10 ? [28,878] : [28]})})));
+  assert.ok(positive.genres.get("28") > positive.genres.get("878"));
   assert.ok(taste.genres.get("28") > 0);
 });
 

@@ -291,6 +291,7 @@ export class TasteGraph {
     const next = Math.min(this.height*.37/maxY,this.width*.43/maxX);
     this.zoom = Math.max(.28,Math.min(5,next));
     this.maxXAtFit = maxX;
+    this.fitZoom = this.zoom;
     if (!Number.isFinite(this.zoom)) this.zoom = saved;
   }
 
@@ -625,7 +626,8 @@ export class TasteGraph {
       const score=n=>Number(n.id===this.selected)*10+Number(n.kind==="genre")*.45+n.weight/this.maxWeight;
       groups.push(nodes.sort((a,b)=>score(b)-score(a)));
     }
-    const limit = mobile ? 12 : 30;
+    const detail = Math.min(2, Math.max(1, this.zoom / (this.fitZoom || 1)));
+    const limit = Math.round((mobile ? 10 : 21) * detail);
     for (let i=0; i<Math.max(0,...groups.map(g=>g.length)) && this.labelHits.length<limit; i++) {
       for (const group of groups) {
         const node=group[i];

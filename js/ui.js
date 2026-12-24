@@ -5,7 +5,7 @@ import { img } from "./tmdb.js";
 import { kindLabel } from "./kind.js";
 import { brandsOf, platformsOf } from "./brands.js";
 
-const ICON = { movie: "🎬", tv: "📺" };
+
 
 /* TMDB 的 status / job 字段永远返回英文，这里统一转成中文 */
 const STATUS_ZH = {
@@ -87,22 +87,22 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
 
   const meta = metaJoin([
     item.vote ? `<span class="score-pill score-pill--${scoreTier(item.vote)}">★ ${item.vote.toFixed(1)}</span>` : "",
-    item.votes ? `${fmtNum(item.votes)} 人评` : "",
+
     ...genres.slice(0, 3).map((g) => `<span class="chip chip--static">${escapeHtml(g)}</span>`),
   ]);
 
-  const reasons = (card.reasons || [])
+  const reasons = (card.reasons || []).slice(0,1)
     .map((r) => `<span class="reason">${escapeHtml(r)}</span>`)
     .join("");
 
   return `
 <article class="feed-card" data-key="${escapeHtml(item.key)}" data-act="detail">
   <div class="feed-card__bg">
-    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}"${backdropSrcset(item.backdrop)} alt="" decoding="async" />` : ""}
+    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}"${backdropSrcset(item.backdrop)} alt="" decoding="async" onerror="this.closest('.feed-card').querySelector('.feed-card__poster').hidden=false" />` : ""}
   </div>
   <div class="feed-card__inner">
-    <div class="feed-card__poster">
-      ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" decoding="async" onerror="this.style.opacity=0" />` : ""}
+    <div class="feed-card__poster" ${item.backdrop ? "hidden" : ""}>
+      ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" loading="lazy" decoding="async" onerror="this.style.opacity=0" />` : ""}
     </div>
     <div class="feed-card__info">
       <div class="feed-card__kicker">${escapeHtml(kicker)}</div>
@@ -149,7 +149,7 @@ export function gridCardHtml(item, { entry = null, genreName = {} } = {}) {
   const fromAniList = String(entry?.key || item.key || "").startsWith("anilist:");
   const genres = fromAniList ? ["动漫"] : genreNamesOf(item, genreName);
   const meta = metaJoin([    item.year ? String(item.year) : "",
-    `<span>${ICON[item.type] || ""}</span>`,
+    escapeHtml(kindLabel(item)),
     item.vote ? `<span class="score-pill score-pill--${scoreTier(item.vote)}">★ ${item.vote.toFixed(1)}</span>` : "",
     genres[0] ? escapeHtml(genres[0]) : "",
   ]);
@@ -250,11 +250,10 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
         ${status ? '<button class="mini-btn" data-status="clear" type="button">清除</button>' : ""}
       </div>
 
+      <details class="rating-fold"><summary>我的评分 · <span class="rating-num" data-rating-num>${rating > 0 ? `${rating} 分` : "未评"}</span></summary>
       <div class="mylog__row">
-        <span class="mylog__label">评分</span>
-        <input class="rating-range" type="range" min="0" max="10" step="1" value="${rating}" data-rating />
-        <span class="rating-num" data-rating-num>${rating > 0 ? `${rating} 分` : "未评"}</span>
-      </div>
+        <input aria-label="我的评分" class="rating-range" type="range" min="0" max="10" step="1" value="${rating}" data-rating />
+      </div></details>
 
       ${
         details.type === "tv"
@@ -269,10 +268,7 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
           : ""
       }
 
-      <details>
-        <summary style="font-size:12.5px;color:var(--muted-2);cursor:pointer">备注（可选，不公开）</summary>
-        <textarea data-note placeholder="写点什么，比如为什么想看 / 在哪看的…">${escapeHtml(entry?.note || "")}</textarea>
-      </details>
+
     </div>
 
     ${details.tagline ? `<p class="detail__orig" style="margin:0">“${escapeHtml(details.tagline)}”</p>` : ""}
@@ -282,6 +278,10 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
     ${crewHtml(details.creators, details.crewDir)}
     ${miniListHtml(details.recommendations, "看过这部的人还看了")}
     ${miniListHtml(details.similar, "相似作品")}
+    <div class="mylog">      <details>
+        <summary style="font-size:12.5px;color:var(--muted-2);cursor:pointer">私人笔记</summary>
+        <textarea data-note placeholder="写点什么，比如为什么想看 / 在哪看的…">${escapeHtml(entry?.note || "")}</textarea>
+      </details></div>
   </div>
 </div>`;
 }

@@ -79,7 +79,7 @@ const app = {
     totalPages: 0,
     items: [],
   },
-  library: { tab: "watched", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
+  library: { tab: "overview", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
   taste: { graph: null, genreName: {}, backfilling: false, attempted: new Set() },
@@ -381,7 +381,7 @@ function syncTabThumb() {
 }
 
 /** 范围菜单开合；只有刷片页才可能显示 */
-let feedMenuOpen = true;
+let feedMenuOpen = false;
 
 function setFeedMenu(open) {
   feedMenuOpen = open;
@@ -587,7 +587,7 @@ function showFeedEmpty(detail = "") {
   const msg = qs(".feed-empty__msg");
   if (msg) {
     if (!tmdb.configured) {
-      msg.textContent = "还没有配置数据源。点下面的「去设置」填 TMDB Key 和接口地址。";
+      msg.textContent = "暂时无法连接影片库，请稍后重试。";
     } else if (detail) {
       msg.textContent = `推荐加载失败：${detail}`;
     } else {
@@ -794,7 +794,8 @@ function visibleLibraryEntries() {
   const { tab, type, genre, sort, q } = app.library;
   let list = store.all();
 
-  if (tab === "watched") list = list.filter((e) => e.status === "watched");
+  if (tab === "overview") list = list.filter(e=>["wish","watched"].includes(e.status));
+  else if (tab === "watched") list = list.filter((e) => e.status === "watched");
   else if (tab === "wish") list = list.filter((e) => e.status === "wish");
   else if (tab === "progress") list = list.filter((e) => e.status === "watched" && e.type === "tv");
 
@@ -821,11 +822,34 @@ function visibleLibraryEntries() {
 
 function renderLibrary() {
   const counts = store.counts();
+  qs("#libSummary").textContent = `观影足迹　看过 ${counts.watched} 部 · 想看 ${counts.wish} 部`;
   qs("#libStats").innerHTML = statsHtml(counts, app.genreName);
 
   const list = visibleLibraryEntries();
   const grid = qs("#libGrid");
   const empty = qs("#libEmpty");
+  qs("#libPager").hidden = true;
+  grid.classList.toggle("shelves", app.library.tab === "overview");
+  if (list.length && app.library.tab === "overview") {
+    empty.hidden = true;
+    const watching = e => e.status === "watched" && e.type === "tv" && e.progress?.episode > 0;
+    const rows = [
+      ["progress","追剧中",list.filter(watching)],
+      ["wish","想看",list.filter(e => e.status === "wish")],
+      ["watched","看过",list.filter(e => e.status === "watched" && !watching(e))]
+    ];
+    grid.replaceChildren();
+    for (const [tab,title,entries] of rows) {
+      if (!entries.length) continue;
+      const section = document.createElement("section");
+      section.innerHTML = '<h2>'+title+'<button type="button">查看全部 ›</button></h2><div class="shelf"></div>';
+      section.querySelector("button").onclick = () => qs('#libSeg [data-lib="'+tab+'"]').click();
+      section.querySelector(".shelf").innerHTML = entries.slice(0,10).map(entry =>
+        gridCardHtml(remember(toItem(entry)),{entry,genreName:app.genreName})).join("");
+      grid.append(section);
+    }
+    return;
+  }
 
   if (!list.length) {
     grid.innerHTML = "";
@@ -1162,7 +1186,7 @@ function posterFor(key) {
   const k = String(key).replace(/"/g, '\\"');
   return (
     document.querySelector(`.card[data-key="${k}"] .card__poster img`) ||
-    document.querySelector(`.feed-card[data-key="${k}"] .feed-card__poster img`)
+    document.querySelector(`.feed-card[data-key="${k}"] .feed-card__poster:not([hidden]) img`)
   );
 }
 
@@ -1836,6 +1860,8 @@ async function pullNow({ silent = false } = {}) {
 /* ============================ 登录门 ============================ */
 
 function showGate(message = "") {
+  const recent = qs("#recentQueries");
+  if (recent) recent.hidden = true;
   const gate = qs("#gate");
   if (!gate) return;
   gate.hidden = false;
@@ -1870,7 +1896,7 @@ function wireGate() {
 
   const applyMode = () => {
     const submit = qs("#gateSubmit");
-    if (submit) submit.textContent = mode === "register" ? "创建并开始探索" : "开始探索";
+    if (submit) submit.textContent = mode === "register" ? "创建账号" : "登录";
     if (switchBtn) switchBtn.textContent = mode === "register" ? "已有账号？去登录" : "没有账号？创建一个";
     if (inviteInput) inviteInput.hidden = mode !== "register";
     const tip = qs(".gate__tip");
@@ -1895,6 +1921,14 @@ function wireGate() {
     qs("#gateUser")?.focus();
   };
 
+  qs("#backToGate").onclick = () => {
+    if (qs("#gateSubmit").disabled) return;
+    form.hidden = true;
+    hero.hidden = false;
+    qs("#gatePassword").value = "";
+    qs("#gateErr").textContent = "";
+    qs("#gateLoginBtn").focus();
+  };
   qs("#gateLoginBtn")?.addEventListener("click", () => showForm("login"));
 
   switchBtn?.addEventListener("click", () => {
@@ -2206,9 +2240,28 @@ function bindEvents() {
   });
 
   // 搜索
+  // 只保留当前页面会话的搜索词。
+  const recent = qs("#recentQueries");
+  let historyUser, queries = [];
+  const showQueries = () => {
+    if (historyUser !== api.getUser()) { historyUser = api.getUser(); queries = []; }
+    recent.hidden = !queries.length || !!qs("#searchInput").value.trim();
+    recent.replaceChildren("最近搜索");
+    for (const q of queries) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = q;
+      button.onclick = () => { qs("#searchInput").value = q; qs("#searchForm").requestSubmit(); };
+      recent.append(button);
+    }
+  };
+  qs("#searchInput").addEventListener("input",showQueries);
+  qs("#searchInput").addEventListener("focus",showQueries);
   qs("#searchForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    app.search.q = qs("#searchInput").value;
+    app.search.q = qs("#searchInput").value.trim();
+    showQueries();
+    if (app.search.q) queries = [app.search.q,...queries.filter(q=>q!==app.search.q)].slice(0,5);
     app.search.items = [];
     setView("search");
   });

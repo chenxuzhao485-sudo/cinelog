@@ -53,12 +53,13 @@
   </header>
 
   <main class="gate__hero" id="gateHero">
-    <p class="gate__lead">像刷短视频一样挑片</p>
-    <button id="tryLocal" class="pick-primary" type="button">免登录试刷 →</button>
+    <p class="gate__lead">下一部，不用找。</p>
+    <p class="gate-caption">从每一次喜欢，发现下一部心动之作。</p>
+    <button id="tryLocal" class="pick-primary" type="button">开始探索</button>
   </main>
 
   <footer class="gate__foot">
-    <p class="gate__slogan">下一部，不用找</p>
+
     <p class="gate__legal">
       数据来自 TMDB / AniList，不提供任何片源；影片版权归各权利人所有 · 仅供个人使用
     </p>
@@ -107,6 +108,7 @@
       hidden
     />
     <button class="btn btn--primary gate__submit" id="gateSubmit" type="submit">进入</button>
+    <button type="button" class="gate__switch" id="backToGate">返回首页</button>
     <button class="gate__switch" id="gateSwitch" type="button">没有账号？创建一个</button>
     <p class="gate__err" id="gateErr" role="alert"></p>
     <p class="gate__tip">账号由站长分配。数据存在云端，换设备登录同一个账号就能接着刷。</p>
@@ -122,10 +124,10 @@
 
     <nav class="tabs" role="tablist" aria-label="主导航">
       <span class="tabs__thumb" aria-hidden="true"></span>
-      <button class="tab" role="tab" data-view="feed" aria-selected="true" aria-expanded="true">刷片<span class="tab__caret" aria-hidden="true"></span></button>
+      <button class="tab" role="tab" data-view="feed" aria-selected="true" aria-expanded="false">发现<span class="tab__caret" aria-hidden="true"></span></button>
       <button class="tab" role="tab" data-view="library" aria-selected="false">片库</button>
-      <button class="tab" role="tab" data-view="search" aria-selected="false">搜索</button>
       <button class="tab" role="tab" data-view="taste" aria-selected="false">影谱</button>
+      <button class="tab" role="tab" data-view="search" aria-selected="false">搜索</button>
     </nav>
 
     <!-- 选中「刷片」时挂在它下面的范围菜单 -->
@@ -161,7 +163,7 @@
 
     <div class="feed-empty empty" id="feedEmpty" hidden>
       <p class="empty__emoji">🍿</p>
-      <p class="feed-empty__msg">还没有数据。先去设置里填 TMDB 凭据，然后就能开始刷了。</p>
+      <p class="feed-empty__msg">正在准备你的推荐…</p>
       <div class="row" style="justify-content:center">
         <button class="btn btn--primary" id="btnOpenSettings2" type="button">去设置</button>
         <button class="btn" id="btnFeedRetry" type="button">重试</button>
@@ -179,11 +181,12 @@
   <!-- ================= 片库 ================= -->
   <section class="view" id="view-library" role="tabpanel" aria-label="我的片库" hidden>
     <h1 class="view-title">我的片库</h1>
-    <div class="stats" id="libStats"></div>
+    <details class="footprint"><summary id="libSummary">观影足迹</summary><div class="stats" id="libStats"></div></details>
 
     <div class="filters">
       <div class="segmented" id="libSeg">
-        <button class="seg" data-lib="watched" aria-pressed="true">看过</button>
+        <button class="seg" data-lib="overview" aria-pressed="true">概览</button>
+        <button class="seg" data-lib="watched" aria-pressed="false">看过</button>
         <button class="seg" data-lib="wish" aria-pressed="false">想看</button>
         <button class="seg" data-lib="progress" aria-pressed="false">追剧中</button>
       </div>
@@ -203,7 +206,7 @@
         </select>
       </div>
       <div class="filter-group grow">
-        <input class="input" id="libFilter" type="search" placeholder="在片库里过滤…" aria-label="在片库中过滤" />
+        <input class="input" id="libFilter" type="search" placeholder="搜索我的片库" aria-label="在片库中过滤" />
       </div>
     </div>
 
@@ -220,10 +223,11 @@
   <section class="view" id="view-search" role="tabpanel" aria-label="搜索" hidden>
     <h1 class="view-title">搜索</h1>
     <form class="searchbar" id="searchForm" autocomplete="off">
-      <input class="searchbar__input" id="searchInput" type="search" placeholder="片名 / 原名…" aria-label="搜索片名" />
+      <input class="searchbar__input" id="searchInput" type="search" placeholder="搜索电影、剧集或动漫" aria-label="搜索片名" />
       <button class="btn btn--primary" type="submit">搜索</button>
     </form>
 
+    <div id="recentQueries" hidden></div>
     <div class="segmented" id="searchSeg">
       <button class="seg" data-stype="multi" aria-pressed="true">全部</button>
       <button class="seg" data-stype="movie" aria-pressed="false">电影</button>

@@ -39,13 +39,14 @@ function enableDrag(host, rings) {
   let lastX = 0;
   let lastT = 0;
   let last = performance.now();
-  const speedA = 360 / 72; // 度/秒
-  const speedB = -360 / 96;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const speedA = 360 / 110; // 度/秒
+  const speedB = -360 / 150;
 
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (!dragging) {
+    if (!dragging && !reduced.matches) {
       spinA += speedA * dt;
       spinB += speedB * dt;
       offset += velocity * dt;

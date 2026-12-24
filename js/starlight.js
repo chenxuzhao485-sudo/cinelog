@@ -60,17 +60,17 @@ function star(color) {
   const c=sheet(256,256), rand=rng(52);
   c.translate(128,128);
   c.globalCompositeOperation="lighter";
-  glow(c,0,0,127,color,.36);
-  glow(c,0,0,60,color,.76);
+  glow(c,0,0,127,color,.13);
+  glow(c,0,0,60,color,.52);
   for(let i=0;i<750;i++) {
     const a=rand()*tau,r=6+rand()**2*30+rand()**9*42;
-    c.fillStyle="rgba("+color+","+(rand()*.77)+")";
+    c.fillStyle="rgba("+color+","+(rand()*.52)+")";
     const s=.45+rand()*1.8;
     c.fillRect(Math.cos(a)*r,Math.sin(a)*r,s,s);
   }
-  c.save(); c.scale(1,.032); glow(c,0,0,123,color,.92); c.restore();
-  glow(c,0,0,29,"255,245,236",1);
-  glow(c,0,0,16,"255,255,255",1);
+  c.globalCompositeOperation="source-over";
+  glow(c,0,0,29,color,.95);
+  glow(c,0,0,16,"255,245,236",.48);
   return c.canvas;
 }
 const sprites = new Map();

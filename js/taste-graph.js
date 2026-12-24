@@ -563,8 +563,8 @@ export class TasteGraph {
       const fog=fogOf(p.depth);
       const r=this.screenRadius(node,p);
       ctx.save();
-      ctx.globalCompositeOperation="lighter";
-      spark(ctx,node.kind,p.x,p.y,r*(1+.045*Math.sin(time*1.45+node.weight)),dim ? .19 : fog);
+      ctx.globalCompositeOperation="source-over";
+      spark(ctx,node.kind,p.x,p.y,r,dim ? .19 : fog);
       ctx.restore();
       if (node.id === focus) {
         ctx.beginPath();

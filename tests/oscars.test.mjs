@@ -90,12 +90,13 @@ function challengeFixture(entries=[]) {
   return {root,data,preview,click,slot,fake,render};
 }
 
-test("本届只展示一张主票，切换影片时保留片带，撕票后保留主票",()=>{
+test("本届只展示一张主票，切换影片时保留片带，标记看过后收藏票根",()=>{
   const {root,click,preview,render}=challengeFixture();
   assert.equal(root.innerHTML.match(/class="os-ticket"/g).length,1);
   assert.equal(root.innerHTML.match(/class="os-node/g).length,10);
   assert.doesNotMatch(root.innerHTML,/CINELOG|盖章|os-seal/);
   assert.match(root.innerHTML,/class="os-stub"/);
+  assert.match(root.innerHTML,/标记看过/);
   assert.match(root.innerHTML,/class="os-original">One Battle After Another/);
   assert.match(root.innerHTML,/progress max="10" value="0"/);
   const board=root.innerHTML;
@@ -105,6 +106,7 @@ test("本届只展示一张主票，切换影片时保留片带，撕票后保�
   assert(preview.outerHTML.includes('data-mark="'+all[3].item.key+'"'));
   click({mark:all[3].item.key});
   assert.match(root.innerHTML,/is-torn is-tearing/);
+  assert.match(root.innerHTML,/票根已收藏/);
   assert.match(root.innerHTML,/progress max="10" value="1"/);
   render();
   click({mode:true});

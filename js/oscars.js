@@ -40,7 +40,7 @@ function filmList(edition,seen) {
 
 const statue = new URL("./statuette.webp",import.meta.url).href;
 const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
-const scissors = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.2"/><circle cx="6" cy="18" r="3.2"/><path d="M8 8l13 12M8 16 21 4"/></svg>';
+const ticket = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4Z M15 5v2m0 4v2m0 4v2"/></svg>';
 const check = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>';
 const listIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6v6H3zm12 0h6v6h-6zM3 15h6v5H3zm12 0h6v5h-6z"/></svg>';
 
@@ -63,7 +63,7 @@ function ticketPrint(film,done,tear,next,finished) {
   const {item,level,winner}=film;
   const title=item.title.replace(/（[a-zA-Z].*）$/, "");
   const serial=String(level).padStart(3,"0");
-  const action = !done ? `<button type="button" class="os-primary" data-mark="${item.key}">${scissors}看过，撕票</button>`
+  const action = !done ? `<button type="button" class="os-primary" data-mark="${item.key}">${ticket}标记看过</button>`
     : finished ? `<button type="button" class="os-primary" data-cabinet>查看金像</button>`
     : `<button type="button" class="os-primary" data-level="${next.item.key}">下一部 ${arrow}</button>`;
   return `<article class="os-stage${done?' is-torn':''}${tear?' is-tearing':''}" aria-label="第 ${level} 关">
@@ -79,7 +79,7 @@ function ticketPrint(film,done,tear,next,finished) {
             <h2 class="${title.length>8?"long":title.length>5?"medium":""}">${esc(title)}</h2>
             <p class="os-original">${esc(item.original)}</p>
           </div>
-          <div class="os-number"><span>NO. ${serial}</span>${done?`<span class="os-watched">${check} 已看</span>`:""}</div>
+          <div class="os-number"><span>NO. ${serial}</span>${done?`<span class="os-watched" role="status">${check} 票根已收藏</span>`:""}</div>
           <div class="os-actions">${action}<button type="button" data-open="${item.key}">详情</button></div>
         </div>
       </div>
@@ -277,7 +277,7 @@ export function mountChallenge(root,store,toast) {
         ceremonyTimer=setTimeout(()=>{
           if(!root.hidden && !root.ownerDocument.querySelector("dialog[open],.modal:not([hidden])"))showCabinet(index);
         },list?0:850);
-      }else if(list)toast("已标记看过","ok");
+      }else if(list)toast("票根已收藏","ok");
       if(!list)root.querySelector(".os-primary")?.focus({preventScroll:true});
     }
   });

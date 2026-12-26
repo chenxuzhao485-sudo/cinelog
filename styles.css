@@ -1595,7 +1595,7 @@ body:not(:has(#view-feed:not([hidden]))) #btnFeedRefresh {display:none}
   #filterToggle svg {display:none}
 }
 
-/* 光影票根。主票独立于可撕下的副券，片单与收藏共用观影记录。 */
+/* 光影票根。主票和副券分层，片单与收藏共用观影记录。 */
 #view-challenge {
   --gold:#f5d699;--paper:#f3e9d5;--ink:#241e18;
   --print:Georgia,"Times New Roman","Songti SC",STSong,SimSun,serif;
@@ -1852,6 +1852,7 @@ html:has(#os-awards[open]) {overflow:hidden}
   .os-open strong {font-size:15px}
 }
 @media(max-width:500px){.topbar .tab {padding-inline:3px;font-size:13px}}
+@media(max-width:390px){.is-torn .os-number>span:first-child {display:none}}
 @media(max-width:360px){
   .os-meter span {display:none}
   .os-turn {top:10%;right:16px;writing-mode:vertical-rl;letter-spacing:.18em}

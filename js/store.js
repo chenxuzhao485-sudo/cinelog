@@ -224,8 +224,7 @@ export class Store {
     this.save();
   }
 
-  counts() {
-    const all = this.all();
+  counts(all = this.all()) {
     const watched = all.filter((e) => e.status === STATUS.watched);
     const wish = all.filter((e) => e.status === STATUS.wish);
     const skipped = all.filter((e) => e.status === STATUS.skipped);

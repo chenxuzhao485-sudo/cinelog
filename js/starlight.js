@@ -1,95 +1,66 @@
-// 缓存三层星云和星核贴图。旋转时只移动图层，避免每帧重画上万颗尘埃。
-const tau = Math.PI * 2;
-export const hues = {genre:"255,119,85",country:"106,199,255",decade:"255,220,102",brand:"177,156,255",tag:"104,238,230"};
-function rng(seed) {
-  return () => ((seed = (Math.imul(seed,1664525)+1013904223)>>>0) / 4294967296);
-}
-function sheet(w,h) {
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  return c.getContext("2d");
-}
-function glow(c,x,y,r,color,opacity) {
-  const g = c.createRadialGradient(x,y,0,x,y,r);
-  for (const [p,k] of [[0,1],[.18,.63],[.5,.2],[1,0]]) g.addColorStop(p,"rgba("+color+","+opacity*k+")");
-  c.fillStyle = g;
-  c.fillRect(x-r,y-r,2*r,2*r);
-}
-function field(w,h,layer) {
-  const c = sheet(w,h), rand = rng(817+layer);
-  const hot = "255,79,49", cold = "52,151,255";
-  c.globalCompositeOperation = "lighter";
-  if (!layer) {
-    c.fillStyle = "#030611"; c.fillRect(0,0,w,h);
-    for (let i=0;i<150;i++) {
-      const x=rand(), y=.53-.2*Math.sin(5.3*x-2.8)+.23*(rand()-.5);
-      glow(c,w*x,h*y,h*(.06+rand()*.32), x<.49?hot:cold,.022+rand()*.045);
-    }
+// 远景独立于动画层。只在尺寸变化时生成一次，不在拖动时反复合成全屏贴图。
+export const colors = { movie:"#83bcff", tv:"#c1a1ff", anime:"#66e0d1" };
+export function sky(canvas,w,h) {
+  const ctx=canvas.getContext("2d");
+  canvas.width=w;
+  canvas.height=h;
+  let seed=2741;
+  const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+  const count=Math.floor(w*h*.0016);
+  for(let i=0;i<count;i++) {
+    const s=rand()**6;
+    ctx.fillStyle="rgba(194,218,255,"+(.09+s*.48)+")";
+    const x=rand()*w,y=rand()*h;
+    ctx.beginPath();ctx.arc(x,y,.38+s*.65,0,2*Math.PI);ctx.fill();
   }
-  // 同一条尘带里的粒子共享旋流，横穿两片星云。
-  if(layer===1) {
-    for(let arm=0;arm<11;arm++) {
-      const phase=rand()*tau;
-      for(let i=0;i<w*.74;i++) {
-        const x=rand(), u=5.3*x-2.8;
-        const spread=.012+.046*(1+Math.sin(13*x+phase));
-        const y=.53-.2*Math.sin(u)+.081*Math.sin(u*1.43+phase)
-          +.018*Math.cos(29*x+phase)+(rand()+rand()+rand()-1.5)*spread;
-        const rgb=x+.13*(rand()-.5)<.5?"255,109,80":"108,183,255";
-        const r=.64+rand()**6*2.8;
-        if(r>1.3) glow(c,x*w,y*h,4*r,rgb,.26);
-        c.fillStyle="rgba("+rgb+","+(rand()*.46)+")";
-        c.fillRect(x*w,y*h,r,r);
+}
+
+const tau=Math.PI*2;
+const sprites=new Map();
+// 预绘三个层级的局部材质；颜色只编码内容类别，外圈区分标签与作品。
+export function symbol(ctx,n,x,y,r,focus) {
+  const key=n.cluster+(n.kind==="group"?"root":n.entry?"work":"facet");
+  const color=colors[n.cluster];
+  const root=n.kind==="group";
+  if (!sprites.has(key)) {
+    const canvas=document.createElement("canvas");
+    const size=canvas.height=canvas.width=root?400:n.entry?48:112;
+    const c=canvas.getContext("2d"),u=size/4;
+    c.translate(size/2,size/2);
+    c.scale(u,u);
+    function circle(rad,fill) {
+      c.beginPath();c.arc(0,0,rad,0,tau);c.fillStyle=fill;c.fill();
+    }
+    const halo=c.createRadialGradient(0,0,.7,0,0,2);
+    halo.addColorStop(0,color+(root?"36":"55"));
+    halo.addColorStop(1,color+"00");
+    circle(2,halo);
+    if(n.entry) circle(1,color);
+    else {
+      const fill=c.createRadialGradient(-.36,-.52,0,.05,.08,1.65);
+      fill.addColorStop(0,root?"#2b415e":"#d8edff");
+      fill.addColorStop(.46,root?"#14253d":color);
+      fill.addColorStop(.79,root?"#091425":color+"bd");
+      fill.addColorStop(1,color+"b0");
+      circle(1,fill);
+      c.strokeStyle=color;
+      c.lineWidth=root ? .022:.07;c.stroke();
+      if (root) {
+        c.lineWidth=.014;
+        c.strokeStyle=color+"73";
+        c.beginPath();c.arc(0,0,1.145,0,tau);c.stroke();
+        for (let i=0;i<48;i++) {
+          c.rotate(tau/48);
+          c.beginPath();c.moveTo(0,1.23);c.lineTo(0,i%12?1.26:1.34);c.stroke();
+        }
       }
     }
+    sprites.set(key,canvas);
   }
-  const n = Math.floor(w*h*[.008,.0011,.000085][layer]);
-  for (let i=0;i<n;i++) {
-    const x=rand(), noise=rand()+rand()+rand()-1.5;
-    const y=rand()<.35?rand():.53-.2*Math.sin(5.3*x-2.8)+noise*.245;
-    const color = x+.28*(rand()-.5)<.49 ? "255,144,108":"134,206,255";
-    const r=.36+rand()**5*[1.42,3.1,12][layer];
-    const a=(.1+rand()**2*.67)*(layer===2?.26:1);
-    if(r>1.1) glow(c,x*w,y*h,r*4,color,a*.65);
-    c.fillStyle="rgba("+color+","+a+")";
-    c.beginPath(); c.arc(x*w,y*h,r,0,tau); c.fill();
+  ctx.drawImage(sprites.get(key),x-r*2,y-r*2,4*r,4*r);
+  if(focus) {
+    ctx.strokeStyle=color;ctx.lineWidth=1.3;
+    ctx.beginPath();ctx.arc(x,y,r+(root?12:5),0,tau);ctx.stroke();
   }
-  return c.canvas;
-}
-function star(color) {
-  const c=sheet(256,256), rand=rng(52);
-  c.translate(128,128);
-  c.globalCompositeOperation="lighter";
-  glow(c,0,0,127,color,.13);
-  glow(c,0,0,60,color,.52);
-  for(let i=0;i<750;i++) {
-    const a=rand()*tau,r=6+rand()**2*30+rand()**9*42;
-    c.fillStyle="rgba("+color+","+(rand()*.52)+")";
-    const s=.45+rand()*1.8;
-    c.fillRect(Math.cos(a)*r,Math.sin(a)*r,s,s);
-  }
-  c.globalCompositeOperation="source-over";
-  glow(c,0,0,29,color,.95);
-  glow(c,0,0,16,"255,245,236",.48);
-  return c.canvas;
-}
-const sprites = new Map();
-export function spark(c,kind,x,y,r,alpha) {
-  const color = hues[kind] || hues.country;
-  if(!sprites.has(color)) sprites.set(color,star(color));
-  c.globalAlpha=Math.min(1,alpha);
-  c.drawImage(sprites.get(color),x-4*r,y-4*r,8*r,8*r);
-  c.globalAlpha=1;
-}
-export function sky(graph) {
-  const {ctx:c,width:w,height:h,yaw,pitch}=graph;
-  const scale=Math.min(1.35,1800/w,1500/h);
-  const sw=Math.ceil(w*scale*1.16),sh=Math.ceil(h*scale*1.16);
-  if(graph.layers?.[0].width!==sw || graph.layers[0].height!==sh)
-    graph.layers=[0,1,2].map(i=>field(sw,sh,i));
-  graph.layers.forEach((layer,i)=>{
-    const dx=.018*(i+1)*Math.sin(yaw+i),dy=.021*(i+1)*Math.sin(pitch-i);
-    c.drawImage(layer,w*(dx-.08),h*(dy-.08),w*1.16,h*1.16);
-  });
 }
 

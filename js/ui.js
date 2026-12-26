@@ -197,7 +197,9 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
     details.imdb
       ? `<a class="btn btn--small btn--ghost" href="https://www.imdb.com/title/${escapeHtml(details.imdb)}" target="_blank" rel="noopener">IMDb</a>`
       : "",
-    `<a class="btn btn--small btn--ghost" href="https://www.themoviedb.org/${details.type}/${details.id}" target="_blank" rel="noopener">TMDB</a>`,
+    details.key?.startsWith("anilist:")
+      ? `<a class="btn btn--small btn--ghost" href="https://anilist.co/anime/${Number(details.id)}" target="_blank" rel="noopener">AniList</a>`
+      : `<a class="btn btn--small btn--ghost" href="https://www.themoviedb.org/${details.type}/${details.id}" target="_blank" rel="noopener">TMDB</a>`,
   ]
     .filter(Boolean)
     .join("");

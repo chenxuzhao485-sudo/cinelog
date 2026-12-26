@@ -1,17 +1,8 @@
-/* AniList 数据源：细分标签浏览用
- *
- * 为什么不用 TMDB 的关键词：TMDB 的标签是网友零散打的，覆盖很差
- * （比如「亲吻姐姐」根本没有 sister 关键词）。
- * AniList 有带权重的正式标签，覆盖好得多，而且免费、无需 key。
- *
- * 注意一个坑：AniList 同时传 sort 和 tag_in 时，标签过滤会失效，
- * 所以这里不带 sort 请求，取多页后在本地排序。
- */
-
-const ENDPOINT = "https://graphql.anilist.co";
-const CACHE_KEY = "cinelog.anilist.v3"; // v3：取样页变化 + 收紧 TMDB 匹配
-const TTL = 12 * 60 * 60 * 1000;
-const PER_PAGE = 20;
+/* AniList 动漫主题、年份与片名检索。 */
+import { normalizeItem } from "./tmdb.js";
+const ENDPOINT="https://graphql.anilist.co";
+const TTL=30*60*1000;
+const PER_PAGE=20;
 
 /** 我们的标签 → AniList 标签名 */
 export const ANILIST_TAGS = {
@@ -41,180 +32,119 @@ export const ANILIST_TAGS = {
   shoujo: ["Shoujo"],
 };
 
-const QUERY = `
-query ($tag: String, $page: Int, $perPage: Int, $from: FuzzyDateInt, $to: FuzzyDateInt) {
-  Page(page: $page, perPage: $perPage) {
-    pageInfo { total currentPage lastPage hasNextPage }
-    media(type: ANIME, tag_in: [$tag], isAdult: false, startDate_greater: $from, startDate_lesser: $to) {
-      id
-      title { romaji english native }
-      format
-      seasonYear
-      averageScore
-      popularity
-      coverImage { extraLarge large }
-      description(asHtml: false)
-      genres
-    }
-  }
-}`;
-
-const memory = new Map();
-
-function readDisk() {
-  try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {};
-  } catch {
-    return {};
-  }
-}
-
-let disk = readDisk();
-let flushTimer = 0;
-
-function flush() {
-  if (flushTimer) return;
-  flushTimer = setTimeout(() => {
-    flushTimer = 0;
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(disk));
-    } catch {
-      disk = {};
-    }
-  }, 600);
-}
-
+// 按服务端顺序逐页加载，不能依赖有时固定返回 5000 的 total。
+const pageCache = new Map();
+const requests = new Map();
 export class AniListError extends Error {}
+const orders={year:"START_DATE_DESC",popularity:"POPULARITY_DESC",score:"SCORE_DESC",search:"SEARCH_MATCH"};
 
-/** 排序：popularity 热度 / score 评分 / year 最新 */
-export function sortPool(items, sort = "popularity") {
-  const arr = items.slice();
-  if (sort === "year") arr.sort((a, b) => (b.year || 0) - (a.year || 0));
-  else if (sort === "score") arr.sort((a, b) => (b.vote || 0) - (a.vote || 0));
-  else arr.sort((a, b) => (b.votes || 0) - (a.votes || 0));
-  return arr;
+export function sortPool(items,sort="popularity") {
+  if(sort==="search")return items.slice();
+  const score=sort==="year" ? x=>x.date || x.year*10000 : sort==="score" ? x=>x.vote : x=>x.votes;
+  return items.slice().sort((a,b)=>score(b)-score(a)||b.id-a.id);
 }
 
-/** 单页请求 */
-async function fetchPage(tag, page, from = null, to = null) {
-  let res;
-  try {
-    res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-      query: QUERY,
-      variables: {
-        tag,
-        page,
-        perPage: PER_PAGE,
-        ...(from ? { from } : {}),
-        ...(to ? { to } : {}),
-      },
-    }),
-      signal: AbortSignal.timeout(15000),
-    });
-  } catch (err) {
-    throw new AniListError(`连不上 AniList：${err.message}`);
-  }
-  const json = await res.json().catch(() => null);
-  if (!res.ok || json?.errors) {
-    throw new AniListError(json?.errors?.[0]?.message || `AniList 返回 HTTP ${res.status}`);
-  }
-  const data = json?.data?.Page;
-  if (!data) throw new AniListError("AniList 返回了空数据");
-  return data;
-}
-
-/** 标签 → 一页卡片（内部先取 3 页汇总，排序后再分页） */
-export async function queryTag(tagId, page = 1, { sort = "popularity", poolPages = 3 } = {}) {
-  const tags = ANILIST_TAGS[tagId] || [];
-  if (!tags.length) throw new AniListError(`标签 ${tagId} 还没配置 AniList 映射`);
-
-  const poolKey = `${tagId}:pool`;
-  const now = Date.now();
-  let pool = memory.get(poolKey);
-  if (!pool || now - pool.t > TTL) {
-    const cached = disk[poolKey];
-    pool = cached && now - cached.t < TTL ? cached : null;
-  }
-
-  if (!pool) {
-    const collected = [];
-    let total = 0;
-
-    // AniList 的 tag_in 一旦和其他过滤条件（排序/年份）同用就会失效，
-    // 只能「只用标签」查询；而这种查询的翻页顺序不是按热度，不同页覆盖不同年代。
-    // 所以跨页取样：前几页偏老番，后面的页有新番。
-    // 一个中文标签可能对应多个 AniList 标签（如机战 = Real Robot + Super Robot），
-    // 每个标签取 3 页，至少覆盖老番和新番两个年代。
-    const samplePages = [1, 3, 5];
-
-    // 这几个请求彼此独立，并发发出去；串行时 9 次往返要 4-5 秒
-    const jobs = [];
-    for (const tag of tags.slice(0, 3)) {
-      for (const p of samplePages) jobs.push(fetchPage(tag, p).catch(() => null));
-    }
-    const pages = await Promise.all(jobs);
-    for (const data of pages) {
-      if (!data) continue;
-      const media = data.media || [];
-      for (const m of media) {
-        const item = normalize(m);
-        if (item) collected.push(item);
-      }
-      total = Math.max(total, data.pageInfo?.total || 0);
-    }
-    const seen = new Set();
-    const items = [];
-    for (const item of collected) {
-      if (seen.has(item.key)) continue;
-      seen.add(item.key);
-      items.push(item);
-    }
-    pool = { t: now, v: { items, total } };
-    memory.set(poolKey, pool);
-    disk[poolKey] = pool;
-    const keys = Object.keys(disk);
-    if (keys.length > 80) for (const k of keys.slice(0, keys.length - 80)) delete disk[k];
-    flush();
-  }
-
-  const sorted = sortPool(pool.v.items, sort);
-  const pages = Math.max(1, Math.ceil(sorted.length / PER_PAGE));
-  const cur = Math.min(Math.max(1, page), pages);
-  return {
-    items: sorted.slice((cur - 1) * PER_PAGE, cur * PER_PAGE),
-    page: cur,
-    totalPages: pages,
-    total: pool.v.total,
-  };
-}
-
-/** AniList media → 卡片形状 */
 function normalize(m) {
-  if (!m?.id) return null;
-  const title = m.title?.romaji || m.title?.native || m.title?.english || "未命名";
-  const original = m.title?.native || m.title?.english || "";
+  if(!m?.id)return null;
+  const title=m.title?.romaji||m.title?.native||m.title?.english||"未命名";
+  const year=Number(m.startDate?.year||m.seasonYear)||0;
+  const movie=m.format==="MOVIE";
   return {
-    key: `anilist:${m.id}`,
-    source: "anilist",
-    type: "tv",
-    id: m.id,
-    anilistId: m.id,
-    title,
-    original: original !== title ? original : "",
-    year: Number(m.seasonYear) || 0,
-    poster: m.coverImage?.large || m.coverImage?.extraLarge || "",
-    backdrop: "",
-    overview: stripHtml(m.description || ""),
-    vote: m.averageScore ? Math.round((m.averageScore / 10) * 10) / 10 : 0,
-    votes: Number(m.popularity) || 0,
-    genreIds: [],
-    genres: (m.genres || []).map((g) => ({ id: g, name: g })),
-    mediaLabel: "动画",
-    format: m.format || "",
+    key:"anilist:"+m.id,id:m.id,anilistId:m.id,source:"anilist",type:movie?"movie":"tv",
+    title,original:m.title?.native||m.title?.english||"",english:m.title?.english||"",
+    format:m.format||"",year,date:year*10000+(m.startDate?.month||0)*100+(m.startDate?.day||0),
+    poster:m.coverImage?.large||"",backdrop:"",overview:stripHtml(m.description||""),
+    vote:(m.averageScore||0)/10,votes:Number(m.popularity)||0,
+    genreIds:[16],genres:(m.genres||[]).map(name=>({name})),mediaLabel:movie?"电影":"动漫"
   };
+}
+
+// 每个标签一个独立 Page，通过 GraphQL 别名一次请求，取并集而非标签交集。
+async function loadPages(tags,page,{sort,year,country,search}) {
+  const today=new Date();
+  const end=today.getFullYear()*10000+(today.getMonth()+1)*100+today.getDate()+1;
+  const variables={page,limit:PER_PAGE};
+  const vars=["$page:Int","$limit:Int"];
+  const args=["type:ANIME","isAdult:false","sort:["+orders[sort]+",ID_DESC]"];
+  const add=(name,type,value)=>{
+    if(!value)return;
+    vars.push("$"+name+":"+type);
+    variables[name]=value;
+    args.push(name+":$"+name);
+  };
+  // 未启用的过滤条件直接省略。传 null 也可能被服务端解释成筛选。
+  add("startDate_greater","FuzzyDateInt",year?(year-1)*10000+1231:0);
+  // 部分待播作品的月日为空，次年 0000 也必须排除。
+  add("startDate_lesser","FuzzyDateInt",year?(year+1)*10000:sort==="year"?end:0);
+  add("countryOfOrigin","CountryCode",country);
+  add("search","String",search);
+  tags.forEach((tag,i)=>{
+    if(!tag)return;
+    variables["tag"+i]=tag;
+    vars.push("$tag"+i+":String");
+  });
+  const key=JSON.stringify([sort,variables]);
+  const cached=pageCache.get(key);
+  if(cached&&Date.now()-cached.at<TTL)return cached.data;
+  if(requests.has(key))return requests.get(key);
+  const query=`query(${vars.join(",")}) {
+    ${tags.map((tag,i)=>`p${i}:Page(page:$page,perPage:$limit) {
+      pageInfo { hasNextPage }
+      media(${args.join(",")}${tag?",tag:$tag"+i:""}) {
+        id title { native romaji english } format startDate {year month day} seasonYear
+        popularity averageScore coverImage { large } description(asHtml:false) genres
+      }
+    }`).join("\n")}
+  }`;
+  const task=(async()=>{
+    let res;
+    try {
+      res=await fetch(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json",accept:"application/json"},
+        body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(9000)});
+    } catch {throw new AniListError("暂时连不上 AniList，请稍后重试");}
+    const json=await res.json().catch(()=>null);
+    if(!res.ok||json?.errors?.length||!json?.data)throw new AniListError(json?.errors?.[0]?.message||"AniList 暂时不可用");
+    const data=tags.map((_,i)=>{
+      const row=json.data["p"+i];
+      if(!Array.isArray(row?.media))throw new AniListError("AniList 返回不完整，请重试");
+      const items=row.media.map(normalize).filter(n=>n && (!year || n.year===year));
+      return {items,more:row.media.length>0 && !!row.pageInfo?.hasNextPage};
+    });
+    if(pageCache.size>=40)pageCache.delete(pageCache.keys().next().value);
+    pageCache.set(key,{data,at:Date.now()});
+    return data;
+  })();
+  requests.set(key,task);
+  try{return await task;}finally{requests.delete(key);}
+}
+
+export async function queryTag(tagId,page=1,{sort="popularity",year="",country="",search=""}={}) {
+  const tags=tagId?ANILIST_TAGS[tagId]:[null];
+  if(!tags?.length)throw new AniListError("尚未配置该主题");
+  const params={sort:search?"search":sort,year:Number(year)||0,country,search};
+  if(tags.length===1) {
+    const [chunk]=await loadPages(tags,page,params);
+    return {items:uniqueAnime(chunk.items),page,totalPages:page+Number(chunk.more),more:chunk.more};
+  }
+  const seen=new Set();
+  const merged=[];
+  let pending=[];
+  let more=true;
+  // 固定已经显示的页，只排序还没展示的候选，避免数据源顺序变化把旧作品挤到下一页。
+  for(let p=1;p<=page&&more;p++) {
+    const chunks=await loadPages(tags,p,params);
+    for(const chunk of chunks)for(const item of chunk.items) {
+      if(seen.has(item.key))continue;
+      seen.add(item.key);
+      pending.push(item);
+    }
+    pending=sortPool(pending,params.sort);
+    merged.push(...pending.splice(0,PER_PAGE));
+    more=chunks.some(c=>c.more);
+  }
+  merged.push(...pending);
+  const totalPages=Math.max(1,Math.ceil(merged.length/PER_PAGE),more?page+1:0);
+  return {items:merged.slice((page-1)*PER_PAGE,page*PER_PAGE),page,totalPages,total:merged.length,more};
 }
 
 function stripHtml(html) {
@@ -227,103 +157,78 @@ function stripHtml(html) {
     .trim();
 }
 
-/** 用 TMDB 补中文标题和海报（按片名搜，命中且年份接近才替换） */
-const ZH_CACHE_KEY = "cinelog.zh.v1";
-
-function readZhCache() {
-  try {
-    return JSON.parse(localStorage.getItem(ZH_CACHE_KEY) || "{}") || {};
-  } catch {
-    return {};
+// 保留汉字、假名和季数。不同作品不能仅凭年份接近或两个空字符串相等来合并。
+const nameKey=s=>String(s||"").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+function names(item) {
+  return new Set([item.original,item.title,item.english].map(nameKey).filter(Boolean));
+}
+export function matchAnime(item,candidates) {
+  if(!item?.year)return null;
+  const titles=names(item), hits=new Map();
+  for(const x of candidates) {
+    if(!x||!x.id||x.type!==item.type||+x.year!==+item.year||!x.genreIds?.includes(16))continue;
+    if(![...names(x)].some(s=>titles.has(s)))continue;
+    // 两边都有原文且均为日文时，原文冲突不能由译名覆盖。
+    if(/[ぁ-ヿ]/u.test(item.original)&&/[ぁ-ヿ]/u.test(x.original)&&nameKey(item.original)!==nameKey(x.original))continue;
+    hits.set(x.key,x);
   }
+  return hits.size===1?[...hits.values()][0]:null;
+}
+function mapped(item,hit) {
+  return {...item,key:hit.key,id:hit.id,type:hit.type,tmdbKey:hit.key,anilistKey:item.key,
+    title:hit.title||item.title,original:hit.original||item.original,genreIds:hit.genreIds,
+    poster:hit.poster||item.poster,mediaLabel:hit.mediaLabel};
+}
+export function uniqueAnime(items) {
+  const seen=new Map();
+  for(const item of items)if(!seen.has(item.key))seen.set(item.key,item);
+  return [...seen.values()];
 }
 
-function writeZhCache(map) {
-  try {
-    const keys = Object.keys(map);
-    if (keys.length > 1500) {
-      for (const k of keys.slice(0, keys.length - 1500)) delete map[k];
-    }
-    localStorage.setItem(ZH_CACHE_KEY, JSON.stringify(map));
-  } catch {
-    /* 存不下就算了 */
+// 跨源旧记录只在展示时合并。按类型和年份缩小候选范围，不覆盖原始笔记、进度或评分。
+export function distinctEntries(entries) {
+  if(!entries.some(e=>e.key.startsWith("anilist:")))return entries;
+  const buckets=new Map();
+  const group=e=>e.type+"-"+e.year;
+  for(const e of entries) {
+    if(e.key.startsWith("anilist:")||!e.features?.genres?.includes(16))continue;
+    const k=group(e);
+    if(!buckets.has(k))buckets.set(k,[]);
+    buckets.get(k).push({...e,genreIds:e.features.genres});
   }
+  return entries.filter(e=>!e.key.startsWith("anilist:")||!matchAnime(e,buckets.get(group(e))||[]));
 }
 
-export async function enrichWithTmdb(items, batch) {
-  if (!items?.length) return items;
-
-  // 译名缓存：同一部片只查一次 TMDB，翻页/切换标签都不用重查
-  const cache = readZhCache();
-  const pending = items.filter((item) => !cache[item.key]);
-  if (pending.length) {
-    const requests = pending.map((item) => ({
-      path: "/3/search/multi",
-      query: { query: item.title, page: 1, language: "zh-CN" },
-    }));
-
-    let results = [];
-    try {
-      results = await batch(requests);
-    } catch {
-      results = [];
-    }
-
-    const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-
-    pending.forEach((item, i) => {
-      const list = results[i]?.data?.results || [];
-      const hit = list.find((r) => r.media_type === "tv" || r.media_type === "movie");
-      if (!hit) return;
-
-      const zhTitle = hit.title || hit.name || "";
-      const hitYear = Number(String(hit.release_date || hit.first_air_date || "").slice(0, 4)) || 0;
-      // 原名一致，或年份相差 ≤2 年，都算可信
-      const sameName =
-        norm(hit.original_title) === norm(item.title) || norm(hit.original_name) === norm(item.title);
-      const nearYear = Boolean(item.year && hitYear && Math.abs(hitYear - item.year) <= 2);
-      if (!sameName && !nearYear) return;
-
-      cache[item.key] = {
-        t: zhTitle || item.title,
-        z: zhTitle && zhTitle !== item.title ? zhTitle : "",
-        k: `${hit.media_type === "tv" ? "tv" : "movie"}:${hit.id}`,
-      };
-    });
-    writeZhCache(cache);
-  }
-
-  return items.map((item) => {
-    const hit = cache[item.key];
-    if (!hit) return item;
-    const nextKey = hit.k || item.key;
-    return {
-      ...item,
-      key: nextKey,
-      anilistKey: item.key,
-      tmdbKey: hit.k || item.tmdbKey,
-      title: hit.t || item.title,
-      zhTitle: hit.z || "",
-    };
+// 命中时必须一起切换 key、id、type。未命中仍是独立的 AniList 作品。
+export async function enrichWithTmdb(items,batch,known=[]) {
+  if(!items?.length)return [];
+  const hits=items.map(item=>matchAnime(item,known));
+  const requests=[],owners=[];
+  items.forEach((item,i)=>{
+    if(hits[i] || !item.year)return;
+    const query=item.original||item.title;
+    requests.push({path:"/3/search/"+item.type,query:{query,page:1,language:"zh-CN",include_adult:false}});
+    owners.push(i);
   });
+  if(requests.length) {
+    const rows=await batch(requests).catch(()=>[]);
+    owners.forEach((idx,i)=>{
+      const item=items[idx];
+      const candidates=(rows?.[i]?.data?.results||[]).filter(r=>!r.adult&&(!r.media_type||r.media_type===item.type))
+        .map(r=>normalizeItem(r,item.type));
+      hits[idx]=matchAnime(item,candidates);
+    });
+  }
+  return uniqueAnime(items.map((item,i)=>hits[i]?mapped(item,hits[i]):item));
 }
 
-/** 按片名去 TMDB 找对应条目（点卡片看详情时用） */
-export async function resolveToTmdb(item, search) {
-  if (!item?.title) return null;
-  const terms = [item.zhTitle, item.title, item.original].filter(Boolean);
-  for (const term of terms) {
+export async function resolveToTmdb(item,search) {
+  for(const term of new Set([item.original,item.title,item.english].filter(Boolean))) {
     try {
-      const res = await search(term);
-      const list = (res?.items || []).filter((x) => x.type === "tv" || x.type === "movie");
-      if (!list.length) continue;
-      const ranked = list
-        .map((x) => ({ x, score: item.year && Math.abs((x.year || 0) - item.year) <= 1 ? 1 : 0 }))
-        .sort((a, b) => b.score - a.score);
-      return ranked[0].x;
-    } catch {
-      /* 换下一个标题 */
-    }
+      const result=await search(term);
+      const hit=matchAnime(item,result?.items||[]);
+      if(hit)return hit;
+    } catch {break;}
   }
   return null;
 }

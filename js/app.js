@@ -27,7 +27,7 @@ import { storage } from "./util.js";
 import { noteSeen, seenRecently, useViewer } from "./impressions.js";
 const optionKey = name => "cinelog.option:" + api.getUser() + ":" + name;
 const option = (name, fallback) => storage.get(optionKey(name), fallback);
-import { enrichWithTmdb, queryTag, resolveToTmdb } from "./anilist.js";
+import { enrichWithTmdb, queryTag, resolveToTmdb, uniqueAnime, distinctEntries } from "./anilist.js";
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
@@ -82,7 +82,7 @@ const app = {
   library: { tab: "overview", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
-  taste: { graph: null, genreName: {}, backfilling: false, attempted: new Set() },
+  taste: { graph: null, backfilling: false, attempted: new Set() },
 };
 
 /* 调试钩子：控制台里可以直接看引擎状态（不影响正常使用） */
@@ -110,7 +110,6 @@ async function init() {
   const user = api.getUser();
   const token = api.getToken();
   store.load(user);
-  dedupeLibrary();
   setSyncState("none");
 
   if (!token || !user) {
@@ -201,9 +200,11 @@ async function bootData() {
       app.genres = g;
       app.genreName = Object.fromEntries([...g.movie, ...g.tv].map((x) => [x.id, x.name]));
       fillGenreSelects();
+      if(app.view==="taste" && app.taste.graph){app.taste.graph.genreName=app.genreName;app.taste.graph.refresh();}
       renderSearchFilters();
     })
-    .catch((err) => toast(err.message || "加载分类失败", "err"));
+    .catch((err) => toast(err.message || "加载分类失败", "err"))
+    .finally(()=>{if(location.hash==="#/taste" && app.view!=="taste")setView("taste");});
 
   // 上次刷到的那一批：直接沿用，不要一进来就换成新的一批
   const hadCache = paintCachedFeed();
@@ -756,40 +757,6 @@ function scrollNext(el) {
 
 /* ============================ 片库 ============================ */
 
-/** 同一条目可能既以 anilist: 又以 movie:/tv: 存过，合并成一条 */
-function dedupeLibrary() {
-  const byTitle = new Map();
-  let removed = 0;
-  for (const entry of store.all()) {
-    const title = String(entry.title || "").trim().toLowerCase();
-    if (!title) continue;
-    const sig = `${title}|${entry.year || 0}`;
-    const prev = byTitle.get(sig);
-    if (!prev) {
-      byTitle.set(sig, entry);
-      continue;
-    }
-    const prevAni = String(prev.key).startsWith("anilist:");
-    const curAni = String(entry.key).startsWith("anilist:");
-    // 类型不同（电影 vs 剧集）就不合并，避免同名同年的不同作品被误删
-    if (prev.type && entry.type && prev.type !== entry.type) continue;
-    if (prevAni && !curAni) {
-      // 保留 TMDB 那条，删掉 AniList 的
-      byTitle.set(sig, entry);
-      store.remove(prev.key);
-      removed += 1;
-    } else if (!prevAni && curAni) {
-      store.remove(entry.key);
-      removed += 1;
-    }
-  }
-  if (removed) {
-    store.save();
-    updateFeedHint();
-  }
-  return removed;
-}
-
 const LIB_PAGE_SIZE = 48;
 
 function pagerHtml(cur, total) {
@@ -813,9 +780,9 @@ function pagerHtml(cur, total) {
   ].join("");
 }
 
-function visibleLibraryEntries() {
+function visibleLibraryEntries(entries) {
   const { tab, type, genre, sort, q } = app.library;
-  let list = store.all();
+  let list = entries;
 
   if (tab === "overview") list = list.filter(e=>["wish","watched"].includes(e.status));
   else if (tab === "watched") list = list.filter((e) => e.status === "watched");
@@ -844,11 +811,12 @@ function visibleLibraryEntries() {
 }
 
 function renderLibrary() {
-  const counts = store.counts();
+  const entries=distinctEntries(store.all());
+  const counts = store.counts(entries);
   qs("#libSummary").textContent = `观影足迹　看过 ${counts.watched} 部 · 想看 ${counts.wish} 部`;
   qs("#libStats").innerHTML = statsHtml(counts, app.genreName);
 
-  const list = visibleLibraryEntries();
+  const list = visibleLibraryEntries(entries);
   const grid = qs("#libGrid");
   const empty = qs("#libEmpty");
   qs("#libPager").hidden = true;
@@ -1021,6 +989,7 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
     qs("#searchPager").hidden = true;
     app.search.page = 1;
     app.search.items = [];
+    app.search.animePages = new Map();
     const grid = qs("#searchGrid");
     if (grid) grid.innerHTML = skeletonCards(10);
   }
@@ -1041,28 +1010,45 @@ async function runSearch({ reset = false, more = false, page = 0 } = {}) {
 
   const s = app.search;
   try {
-    // 选了细分标签：走 AniList（标签体系比 TMDB 完整得多）
-    if (s.type === "anime" && s.tags?.size && !s.q.trim()) {
-      const tagId = [...s.tags][0];
-      const tagLabel = TAGS.find((x) => x.id === tagId)?.label || tagId;
-      if (status) status.textContent = "正在从 AniList 取片…";
-      // 排序：搜索页的三个选项映射到 AniList 的本地排序键
-      const sortKey = s.sort === "vote_average.desc" ? "score" : s.sort === "primary_release_date.desc" ? "year" : "popularity";
-      const data = await queryTag(tagId, s.page, { sort: sortKey });
-      if (request !== searchSequence) return;
-
-      // 用 TMDB 补中文标题和海报（一次批量请求）
-      const enriched = await enrichWithTmdb(data.items, (reqs) => api.tmdbBatch(reqs)).catch(() => data.items);
-
-      if (request !== searchSequence) return;
-      s.items = enriched;
-      s.totalPages = data.totalPages;
-      if (status) {
-        status.textContent = enriched.length ? "" : `${tagLabel} 这一类暂时没有结果`;
+    s.moreAnime=false;
+    const text=s.q.trim();
+    if (s.type==="anime" && (text||s.tags.size||s.year||s.sort==="primary_release_date.desc")) {
+      const tag=text?"":[...s.tags][0]||"";
+      const sort=s.sort==="vote_average.desc"?"score":s.sort==="primary_release_date.desc"?"year":"popularity";
+      const options=text?{search:text}:{sort,year:s.year,country:s.country};
+      if(status)status.textContent="正在检索动漫…";
+      // 中文片名由 TMDB 补充；按主题浏览时只需一次 AniList 请求和一批映射。
+      const [ani,zh]=await Promise.allSettled([
+        queryTag(tag,s.page,options),
+        text?tmdb.search(text,{type:"tv",page:s.page}):null,
+      ]);
+      if(request!==searchSequence)return;
+      const local=(zh.value?.items||[]).filter(isAnimeEntry);
+      if(ani.status==="rejected" && (tag || (text&&!local.length)))throw ani.reason;
+      if(ani.status==="fulfilled" || text) {
+        const data=ani.value||{items:[],totalPages:1};
+        const known=store.all().filter(e=>!e.key.startsWith("anilist:") && e.features?.genres?.includes(16)).map(toItem);
+        const enriched=await enrichWithTmdb(data.items,api.tmdbBatch,[...local,...known]);
+        if(request!==searchSequence)return;
+        // 已按 AniList 身份收藏的作品继续使用原条目，避免生成第二条进度记录。
+        const aliases=new Map();
+        for(const n of enriched) if(n.anilistKey&&store.has(n.anilistKey)&&!store.has(n.key))
+          aliases.set(n.key,data.items.find(a=>a.key===n.anilistKey));
+        const pages=(s.animePages??=new Map());
+        const previous=new Set();
+        for(const [page,keys] of pages)if(page<s.page)for(const key of keys)previous.add(key);
+        s.items=uniqueAnime([...local,...enriched].map(n=>aliases.get(n.key)||n)).filter(n=>!previous.has(n.key));
+        pages.set(s.page,s.items.map(n=>n.key));
+        s.totalPages=Math.max(data.totalPages,zh.value?.totalPages||1);
+        s.moreAnime=!!data.more;
+        if(!s.items.length&&zh.status==="rejected")throw zh.reason;
+        if(status)status.textContent=!s.items.length?"没有匹配的动漫，试试其他年份或主题":
+          ani.status==="rejected"?"AniList 暂时不可用，已显示 TMDB 结果":"";
+        renderSearchGrid();
+        renderPager();
+        return;
       }
-      renderSearchGrid();
-      renderPager();
-      return;
+      // AniList 不可用时，无主题的年份浏览仍可走原来的 TMDB 路径。
     }
     let res;
     if (s.q.trim()) {
@@ -1180,7 +1166,7 @@ function renderPager() {
     btn("上一页", cur - 1, { disabled: cur === 1 }),
     ...nums,
     btn("下一页", cur + 1, { disabled: cur === total }),
-    btn("尾页", total, { disabled: cur === total }),
+    s.moreAnime ? "" : btn("尾页", total, { disabled: cur === total }),
   ].join("");
 }
 /** 只重画结果网格（标记状态变化时用，避免重新发请求） */
@@ -1205,18 +1191,26 @@ function posterFor(key) {
 }
 
 async function openDetail(key) {
-  // AniList 的条目：先按片名去 TMDB 找对应条目，再走原来的详情
+  // 未确认的外部编号绝不能直接作为 TMDB 编号查询。
   if (String(key).startsWith("anilist:")) {
-    const item = app.search.items.find((x) => x.key === key) || app.index.get(key);
-    if (!item) return;
-    openModal(`<div class="settings"><p class="status" style="margin:0">正在匹配 TMDB 条目…</p></div>`);
-    const hit = await resolveToTmdb(item, (q) => tmdb.search(q, { type: "multi" })).catch(() => null);
-    if (hit) {
-      await openDetail(hit.key);
-      return;
+    const saved=store.get(key);
+    const item=app.search.items.find(x=>x.key===key)||app.index.get(key)||(saved&&toItem(saved));
+    if(!item)return;
+    if(!saved) {
+      openModal('<div class="settings" data-matching><p class="status">正在核对动漫信息…</p></div>');
+      const marker=qs("[data-matching]");
+      const hit=await resolveToTmdb(item,q=>tmdb.search(q,{type:item.type}));
+      if(!marker?.isConnected||!isModalOpen())return;
+      if(hit) {
+        app.search.items=uniqueAnime(app.search.items.map(x=>x.key===key?hit:x));
+        if(app.view==="search")renderSearchGrid();
+        closeModal();
+        return openDetail(hit.key);
+      }
     }
-    closeModal();
-    toast("TMDB 上没找到这部，可能译名不同", "err");
+    const details={...item,genreIds:[16],votes:0,tagline:"AniList · 尚未确认对应的 TMDB 条目"};
+    openModal(detailHtml(details,saved));
+    wireDetail(details);
     return;
   }
 
@@ -1380,225 +1374,57 @@ function wireDetail(details) {
 
 /** 首次进入才创建画布；之后只更新数据 */
 /* ============================ 口味标签 ============================ */
-/** 某个标签下、你库里评分最高的几部片（只在该标签所在星系里找） */
-function tasteFilmsFor(id, limit = 4) {
-  const pipe = id.indexOf("|");
-  const cluster = pipe >= 0 ? id.slice(0, pipe) : "";
-  const raw = pipe >= 0 ? id.slice(pipe + 1) : id;
-  const sep = raw.indexOf(":");
-  const kind = raw.slice(0, sep);
-  const label = raw.slice(sep + 1);
-  const gid =
-    kind === "genre" ? Object.keys(app.genreName).find((k) => app.genreName[k] === label) : null;
-
-  const list = store.tastingEntries().filter((entry) => {
-    const f = entry.features;
-    if (!f) return false;
-
-    // 同一部片只属于一个星系，跨星系的片不该出现在这个标签下
-    if (cluster && galaxyOf(entry) !== cluster) return false;
-
-    if (kind === "tag") return (f.keywordNames || []).map((k) => String(k).toLowerCase()).includes(label);
-    if (kind === "brand") return (f.brands || []).includes(label);
-    if (kind === "country") return (f.countries || []).includes(label);
-    if (kind === "decade") return f.decade === label;
-    if (kind === "genre") return gid ? (f.genres || []).map(String).includes(String(gid)) : false;
-    return false;
-  });
-
-  return list
-    .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
-    .slice(0, limit);
-}
-
-/** 星系解锁状态：已解锁显示部数，未解锁显示进度 */
-
-function paintTasteLegend() {
-  const box = qs("#tasteLegend");
-  if (!box) return;
-  const graph = app.taste.graph;
-  if (!graph) return;
-  const open = (graph.galaxies || []).map((g) => `${g.label} ${g.count}`);
-  const locked = (graph.locked || []).map((g) => `${g.label} ${g.have}/${g.need}`);
-  box.replaceChildren();
-  const names = {genre:"类型",country:"地区",decade:"年代",brand:"系列",tag:"番剧标签"};
-  for (const [kind,name] of Object.entries(names)) {
-    if (!graph.nodes.some(n=>n.kind===kind)) continue;
-    const dot = document.createElement("span");
-    dot.style.color = "rgb("+graph.colors[kind]+")";
-    dot.textContent = "●";
-    box.append(dot, " "+name+"　");
-  }
-  if (locked.length) box.append(document.createElement("br"),locked.join(" · "));
-  const empty = qs("#tasteEmpty");
-  empty.hidden = graph.nodes.length > 0;
-  if (!empty.hidden) {
-    const closest = [...graph.locked].sort((a, b) => b.have - a.have)[0];
-    const bar = qs("#tasteProgress");
-    bar.hidden = !!open.length || !closest;
-    if (!bar.hidden) {
-      bar.max = closest.need;
-      bar.value = closest.have;
-    }
-    qs("#tasteGoal").textContent = bar.hidden ? "暂时没有可展示的标签"
-      : !closest.have && graph.filter === "all" ? `同一类别集齐 ${closest.need} 部，点亮影谱`
-      : `再加 ${closest.need - closest.have} 部，点亮${closest.label}星系`;
-  }
-}
-
-/** 右侧详情面板 */
-function renderTastePanel(id) {
-  const panel = qs("#tastePanel");
-  const body = qs("#tastePanelBody");
-  if (!panel || !body) return;
-
-  const graph = app.taste.graph;
-  if (!id || !graph) {
-    panel.classList.remove("on");
-    setTimeout(() => {
-      if (!panel.classList.contains("on")) panel.hidden = true;
-    }, 240);
-    return;
-  }
-
-  const node = graph.nodes.find((n) => n.id === id);
-  if (!node) return;
-
-  const total = graph.nodes.reduce((s, n) => s + n.weight, 0) || 1;
-  const pct = Math.round((node.weight / total) * 100);
-  const kindLabel =
-    { genre: "类型", country: "国家 / 地区", decade: "年代", tag: "番剧标签" }[node.kind] || "标签";
-  const related = graph.neighborsOf ? graph.neighborsOf(id, 6) : [];
-  const films = tasteFilmsFor(id, 4);
-
-  body.innerHTML = `
-    <div class="tp-kicker">${kindLabel}</div>
-    <div class="tp-title">${escapeHtmlText(node.label)}</div>
-    <div class="tp-meta">${node.count} 部 · 权重占比 ${pct}%</div>
-    ${
-      related.length
-        ? `<div class="tp-sec">常一起出现</div><div class="tp-chips">${related
-            .map(
-              (r) =>
-                `<button class="tp-chip" data-taste-id="${escapeHtmlText(r.id)}" type="button">${escapeHtmlText(r.label)}</button>`,
-            )
-            .join("")}</div>`
-        : ""
-    }
-    ${
-      films.length
-        ? `<div class="tp-sec">你库里的这类片</div><div class="tp-films">${films
-            .map(
-              (e) =>
-                `<div class="tp-film" data-open="${escapeHtmlText(e.key)}" role="button" tabindex="0">${
-                  e.poster ? `<img src="${escapeHtmlText(img.poster(e.poster, "w185"))}" alt="" loading="lazy" />` : ""
-                }<span>${escapeHtmlText(e.title || e.name || e.key || "")}</span></div>`,
-            )
-            .join("")}</div>`
-        : ""
-    }
-  `;
-
-  panel.hidden = false;
-  requestAnimationFrame(() => panel.classList.add("on"));
-}
-
 async function ensureTaste() {
-  const canvas = qs("#tasteCanvas");
-  if (!canvas) return;
-
-  if (!app.taste.graph) {
-    // 影谱的建图和渲染有 28KB，第一次进这个页面才加载
-    const { TasteGraph } = await import("./taste-graph.js");
-    if (app.taste.graph || app.view !== "taste") return;
-    app.taste.genreName = { ...app.genreName };
-    app.taste.graph = new TasteGraph(canvas, {
-      store,
-      genreName: app.taste.genreName,
-    });
-    app.taste.graph.onSelect = (id) => {
-      paintTasteHint();
-    };
-    app.taste.graph.filter = qs('#tasteFilter [aria-pressed="true"]').dataset.tasteKind;
-  } else {
-    app.taste.genreName = { ...app.genreName };
-    app.taste.graph.genreName = app.taste.genreName;
+  if(!app.taste.graph) {
+    const {createAtlas}=await import("./taste-view.js");
+    if(app.taste.graph||app.view!=="taste")return;
+    app.taste.graph=createAtlas(store);
   }
-  app.taste.graph.autoRotate = option("rotate", true);
-  app.taste.graph.resize();
-  app.taste.graph.rebuild();
-  paintTasteHint();
+  const graph=app.taste.graph;
+  graph.genreName=app.genreName;
+  graph.autoRotate=option("rotate",false);
+  graph.resize();
+  graph.refresh();
   backfillCountries();
 }
 
-/** 老数据没有国家字段：进这个页面时补一次，最多 40 部 */
+// 只补旧版缺失的字段。空数组是已查询且无匹配，不应在每次访问时重查。
 async function backfillCountries() {
-  if (app.taste.backfilling || app.view !== "taste") return;
-  // 老数据缺国家，也缺「系列 / 平台」——一起补，否则影谱的 MCU 筛选永远是空的
-  const missing = store
-    .tastingEntries()
-    .filter(
-      (e) =>
-        e.features && !app.taste.attempted.has(e.key) &&
-        !String(e.key).startsWith("anilist:") &&
-        ((!e.features.countries || !e.features.countries.length) ||
-          !e.features.brands ||
-          !e.features.brands.length),
-    )
-    .slice(0, 40);
-  if (!missing.length) {
-    paintTasteHint();
-    return;
-  }
-
-  app.taste.backfilling = true;
+  const state=app.taste;
+  if(state.backfilling||app.view!=="taste")return;
+  const missing=store.tastingEntries().filter(e=>
+    !state.attempted.has(e.key)&&!e.key.startsWith("anilist:")&&
+    (!Array.isArray(e.features?.countries)||!Array.isArray(e.features?.brands))
+  ).slice(0,40);
+  if(!missing.length)return;
+  const ns=store.ns;
+  state.backfilling=true;
   try {
-    const details = await tmdb.detailsBatch(missing.map((e) => ({ type: e.type, id: e.id })));
-    details.forEach((d, i) => {
-      const entry = store.get(missing[i].key);
-      if (!d || !entry?.features) return;
-      // 没有系列也是有效结果，避免反复请求同一批影片。
-      app.taste.attempted.add(entry.key);
-      const countries = (d.countries || []).slice(0, 4);
-      store.update(entry.key, {
-        features: {
-          ...entry.features,
-          countries,
-          brands: d.brands || [],
-          platforms: d.platforms || [],
-        },
-      });
+    const details=await tmdb.detailsBatch(missing.map(({type,id})=>({type,id})));
+    if(ns!==store.ns)return;
+    let changed=false;
+    details.forEach((d,i)=>{
+      const entry=store.get(missing[i].key);
+      if(!d||!entry||d.key!==entry.key)return;
+      state.attempted.add(entry.key);
+      const f=entry.features||featuresOf(d);
+      entry.features={...f,countries:f.countries?.length?f.countries:(d.countries||[]).slice(0,4),
+        brands:f.brands?.length?f.brands:d.brands||[],platforms:f.platforms?.length?f.platforms:d.platforms||[]};
+      entry.updatedAt=Date.now();
+      changed=true;
     });
-    if (app.taste.graph && app.view === "taste") {
-      clearTimeout(app.taste.rebuildTimer);
-      app.taste.graph.genreName = { ...app.genreName };
-      app.taste.graph.rebuild();
-      app.taste.graph.draw();
-    }
+    // 一批只持久化、通知、同步一次，重建统一交由 bindStore 调度。
+    if(changed)store.save();
   } catch {
-    /* 补数据失败不影响主流程，下次进来再试 */
+    // 暂时离线时保留已有资料
   } finally {
-    app.taste.backfilling = false;
-    paintTasteHint();
-    // 还有缺的：接着补几轮（每次最多 40 部，避免一次请求过大）
-    app.taste.backfillRounds = (app.taste.backfillRounds || 0) + 1;
-    if (missing.length === 40 && app.taste.backfillRounds < 6 && app.view === "taste") {
-      setTimeout(() => backfillCountries().catch(() => {}), 1200);
-    }
+    state.backfilling=false;
+    state.backfillRounds=(state.backfillRounds||0)+1;
+    if(missing.length===40&&state.backfillRounds<6&&app.view==="taste")
+      setTimeout(backfillCountries,1200);
   }
 }
 
-function paintTasteHint() {
-  const hint = qs("#tasteDetail");
-  const graph = app.taste.graph;
-  if (!graph || app.view !== "taste") return;
-  paintTasteLegend();
-  if (graph.nodes.length) graph.start();
-  else graph.stop();
-  if (!graph.nodes.some(n => n.id === graph.selected)) graph.selected = null;
-  renderTastePanel(graph.selected);
-  hint.textContent = graph.nodes.length && !graph.selected ? "拖动旋转 · 点击标签查看作品" : "";
-}
 /* ============================ 演员页 ============================ */
 
 async function openPerson(personId) {
@@ -1642,7 +1468,7 @@ function settingsHtml() {
     <div class="pref-line"><div><strong>推荐口味</strong><div class="hint">${preferenceNames(api.getUser()) || "根据看片记录推荐"}</div></div>
     <button id="changeTaste" class="btn btn--small" type="button">重选类别</button></div>
     <label class="pref-line"><span>省流量模式<small>关闭下一批推荐的后台预取</small></span><input type="checkbox" role="switch" data-option="saveData" ${option("saveData",false) ? "checked" : ""}></label>
-    <label class="pref-line"><span>影谱自动旋转<small>关闭后仍可拖动星系</small></span><input type="checkbox" role="switch" data-option="rotate" ${option("rotate",true) ? "checked" : ""}></label>
+    <label class="pref-line"><span>影谱自动旋转<small>关闭后仍可拖动星系</small></span><input type="checkbox" role="switch" data-option="rotate" ${option("rotate",false) ? "checked" : ""}></label>
   </section>
   <section>
   <div class="pref-line"><strong>云端同步</strong><span class="hint" id="prefSync" role="status">${syncLabel(qs("#syncDot")?.dataset.s)}</span></div>
@@ -2049,16 +1875,13 @@ function bindStore() {
     if (app.view === "challenge") showChallenge();
     if (app.view === "library") renderLibrary();
     if (app.view === "taste" && app.taste.graph) {
-      // 后台回填时 store 会连续变化几百次，逐次重建会把画布刷空——
-      // 合并成一次延迟重建
+      // 合并短时间内的片库修改和云端同步，避免打断交互。
       clearTimeout(app.taste.rebuildTimer);
       app.taste.rebuildTimer = setTimeout(() => {
         const graph = app.taste.graph;
-        if (!graph) return;
+        if (!graph || app.view!=="taste") return;
         graph.genreName = { ...app.genreName };
-        graph.rebuild();
-        graph.draw();
-        paintTasteHint();
+        graph.refresh();
       }, 700);
     }
     updateFeedHint();
@@ -2082,42 +1905,6 @@ function bindEvents() {
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
 
   qs("#tasteSearch")?.addEventListener("click", () => setView("search"));
-  qs("#tasteFilter")?.addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-taste-kind]");
-    if (!btn) return;
-    for (const other of qsa("#tasteFilter .seg")) other.setAttribute("aria-pressed", "false");
-    btn.setAttribute("aria-pressed", "true");
-    const graph = app.taste.graph;
-    if (graph) {
-      graph.filter = btn.dataset.tasteKind;
-      graph.selected = null;
-      graph.hovered = null;
-      graph.rebuild();
-      graph.draw();
-    }
-    paintTasteHint();
-  });
-
-  qs("#tastePanelClose")?.addEventListener("click", () => {
-    const graph = app.taste.graph;
-    if (graph) {
-      graph.selected = null;
-      graph.draw();
-    }
-    paintTasteHint();
-  });
-
-  qs("#tastePanelBody")?.addEventListener("click", (event) => {
-    const chip = event.target.closest("[data-taste-id]");
-    if (!chip) return;
-    const id = chip.dataset.tasteId;
-    const graph = app.taste.graph;
-    if (graph) {
-      graph.selected = id;
-      graph.draw();
-    }
-    renderTastePanel(id);
-  });
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   const fab = qs("#btnFeedRefresh");
@@ -2210,10 +1997,11 @@ function bindEvents() {
 
       const status = mini.dataset.act === "wish" ? "wish" : "watched";
       const item = { ...base, key, features: entry?.features || base.features || null };
+      if(key.startsWith("anilist:")&&!item.features)item.features=featuresOf({...item,genreIds:[16]});
       const result = store.toggle(item, status);
 
       // 列表页标记的条目还没有演员/关键词，后台补一次，推荐才准
-      if (result && status === "watched" && !result.features) {
+      if (result && (status === "watched" || item.anilistKey) && !result.features) {
         tmdb
           .details(item.type, item.id)
           .then((d) => store.attachFeatures(key, featuresOf(d)))
@@ -2317,7 +2105,6 @@ function bindEvents() {
     if (key === "tag") {
       if (s.type === "anime") {
         s.tags.clear();
-        s.country = s.year = "";
       }
       if (field.value) s.tags.add(field.value);
     } else s[key] = field.value;
@@ -2553,11 +2340,9 @@ function renderSearchFilters() {
     [["",anime ? "全部" : "添加主题"],...tags.filter(t=>anime || !s.tags.has(t.id)).map(t=>[t.id,t.label])],
     anime ? [...s.tags][0] || "" : "");
   for (const t of tags) if (s.tags.has(t.id)) chip("tag",t.label,t.id);
-  if (!anime || !s.tags.size) {
-    field("地区","country",FILTER_REGIONS);
-    if (!anime) field("语言","lang",FILTER_LANGS);
-    field("年份","year",years);
-  }
+  field("地区","country",FILTER_REGIONS);
+  if (!anime) field("语言","lang",FILTER_LANGS);
+  field("年份","year",years);
   field("排序","sort",FILTER_SORTS);
   if (s.networkId) chip("networkId",s.networkLabel);
   if (s.keywordId) chip("keywordId",s.keywordLabel);

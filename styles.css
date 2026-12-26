@@ -967,126 +967,6 @@ body.is-booting.no-session .footer { visibility: hidden; }
 }
 
 /* ===== 从 index.html 内联块 1 合并过来（保持在后，覆盖顺序不变） ===== */
-/* 口味星系：整屏铺满、锁死不滚动，标题浮在画面上（只作用于这个视图） */
-  main:has(#view-taste:not([hidden])) { padding: 0; max-width: none; }
-  html:has(#view-taste:not([hidden])),
-  body:has(#view-taste:not([hidden])) { overflow: hidden; }
-  /* 沉浸页不显示页脚声明，归属信息在右上角的隐私说明里 */
-  body:has(#view-taste:not([hidden])) .footer { display: none; }
-  #view-taste {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    top: var(--topbar-h);
-    height: auto;
-    padding: 0;
-    overflow: hidden;
-  }
-  #tasteStage {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    overflow: hidden;
-    background: #0b0d12;
-  }
-  /* 底部信息条浮在画布之上，不占布局高度 */
-  #view-taste > #tasteDetail {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 18px;
-    z-index: 2;
-    padding: 0 24px;
-    pointer-events: none;
-    margin: 0;
-    text-align: center;
-  }
-  @media (max-width: 640px) {
-    #view-taste { top: 104px; height: auto; }
-  }
-  /* 星系范围切换，浮在画布顶部居中 */
-  .taste-filter {
-    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
-    z-index: 4;
-  }
-  .taste-legend {
-    position: absolute; left: 18px; top: 18px; z-index: 4;
-    font-size: 14px; color: #edf4ff; line-height: 1.5;
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
-    pointer-events: none;
-  }
-  .taste-legend:empty { display: none; }
-  #tasteEmpty {
-    position: absolute; z-index: 3; left: 50%; top: 54%;
-    transform: translate(-50%, -50%); width: min(360px, 90%);
-    padding: 24px; border: 1px solid #ffffff20; border-radius: 20px;
-    background: rgba(12,16,26,.92); text-align: center;
-    max-height: 70%; overflow: auto;
-  }
-  #tasteEmpty strong { font-size: 19px; }
-  #tasteEmpty progress { display: block; margin: 18px auto 12px; width: 100%; height: 8px; accent-color: #8daaff; }
-  #tasteEmpty p { margin: 12px 0 18px; line-height: 1.65; }
-  @media (min-width: 641px) and (max-width: 960px) {
-    .taste-legend { top: 68px; }
-  }
-  @media (max-width: 640px) {
-    .taste-filter { top: 10px; }
-    .taste-legend { top: 65px; left: 12px; font-size: 12px; }
-  }
-  /* 选中节点后的右侧详情面板 */  .taste-panel {
-    position: absolute; top: 16px; right: 16px; width: 272px;
-    max-height: calc(100% - 32px); overflow: auto; z-index: 3;
-    padding: 16px 16px 14px; border-radius: 18px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(18, 18, 20, 0.82);
-    backdrop-filter: blur(26px) saturate(180%);
-    -webkit-backdrop-filter: blur(26px) saturate(180%);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    opacity: 0; transform: translateX(14px);
-    transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
-  }
-  .taste-panel.on { opacity: 1; transform: none; }
-  .taste-panel__close {
-    position: absolute; top: 9px; right: 9px; width: 26px; height: 26px;
-    display: grid; place-items: center; border: 0; border-radius: 50%;
-    background: rgba(255, 255, 255, 0.1); color: var(--text);
-    font-size: 11px; cursor: pointer;
-  }
-  .taste-panel__close:hover { background: rgba(255, 255, 255, 0.2); }
-  .tp-kicker { font-size: 10.5px; letter-spacing: 0.12em; color: var(--muted-2); text-transform: uppercase; }
-  .tp-title { font-size: 22px; font-weight: 700; margin: 4px 0 5px; letter-spacing: -0.02em; }
-  .tp-meta { font-size: 12.5px; color: var(--muted); }
-  .tp-sec { margin-top: 14px; font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted-2); text-transform: uppercase; }
-  .tp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .tp-chip {
-    border: 0; padding: 4px 10px; border-radius: 999px; cursor: pointer;
-    background: rgba(255, 255, 255, 0.09); color: var(--text); font: inherit; font-size: 12px;
-    transition: background var(--t) var(--ease);
-  }
-  .tp-chip:hover { background: rgba(255, 255, 255, 0.18); }
-  .tp-films { display: grid; gap: 8px; margin-top: 10px; }
-  .tp-film { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 3px; margin: -3px; border-radius: 8px; cursor: pointer; transition: background var(--t) var(--ease); }
-  .tp-film:hover, .tp-film:focus-visible { background: rgba(255, 255, 255, 0.07); outline: none; }
-  .tp-film img { width: 30px; height: 45px; object-fit: cover; border-radius: 5px; background: var(--panel-2); }
-  .tp-film span { font-size: 12.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  @media (max-width: 640px) {
-    .taste-panel {
-      top: auto; left: 12px; right: 12px; bottom: 12px; width: auto;
-      max-height: 46%; transform: translateY(14px);
-    }
-  }
-  #tasteCanvas {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-    touch-action: none;
-    z-index: 1;
-  }
   /* 主界面品牌标（图标） */
   .brand__mark {
     background: transparent;
@@ -1924,7 +1804,7 @@ body:has(#view-feed:not([hidden])) .topbar::before {
   -webkit-backdrop-filter:none;backdrop-filter:none
 }
 .topbar .kind-menu,.xselect-menu,.toast,.gate .gate__card,.gate:not(.is-explore) .gate__card,
-.gate__auth-btn.gate__auth-btn--primary,.modal__close,.pick,#tasteFilter,
+.gate__auth-btn.gate__auth-btn--primary,.modal__close,.pick,
 .rail-btn:not(.rail-btn--wish):not(.rail-btn--skip):not([aria-pressed=true]) {
   background:var(--glass);border:1px solid var(--line);box-shadow:var(--glass-shadow);
   -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)
@@ -1942,9 +1822,9 @@ body:has(#view-feed:not([hidden])) .topbar::before {
 .prefs section {background:var(--layer)}
 #searchForm:focus-within {border-color:var(--ice)}
 #searchFilters,#searchForm {border-radius:var(--radius-lg)}
-#libSeg,#tasteFilter {padding:4px}
-#libSeg .seg,#tasteFilter .seg {min-height:36px;font-size:14px}
-#libSeg .seg[aria-pressed=true],#tasteFilter .seg[aria-pressed=true],.tabs__thumb {
+#libSeg {padding:4px}
+#libSeg .seg {min-height:36px;font-size:14px}
+#libSeg .seg[aria-pressed=true],.tabs__thumb {
   background:#ffffff26;box-shadow:inset 0 1px 0 #ffffff29,0 2px 8px #0002;color:white
 }
 .search-tools > button,.xselect {
@@ -1964,10 +1844,114 @@ body:has(#view-feed:not([hidden])) .topbar::before {
   .topbar .tab {flex:1;min-height:44px;font-size:14px;padding-inline:2px}
   .topbar__actions .icon-btn {width:44px;height:44px}
   #searchForm {border-radius:18px}
-  #libSeg .seg,#tasteFilter .seg {padding-inline:clamp(7px,2.5vw,14px);font-size:13px}
+  #libSeg .seg {padding-inline:clamp(7px,2.5vw,14px);font-size:13px}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
   :root {--glass:#191c24;--nav-tint:#0a0c12;--blur:none;--line:#ffffff38;--muted:#dfdfe6}
   .modal__scrim,.pick::backdrop {background:#04050cec}
   .topbar::before {-webkit-mask-image:none;mask-image:none;height:100%}
+}
+
+/* 影谱 · 画布独占可用空间，导航、统计和视角控制不遮挡节点。 */
+main:has(#view-taste:not([hidden])) {padding:0;max-width:none}
+html:has(#view-taste:not([hidden])),body:has(#view-taste:not([hidden])) {overflow:hidden;background:#070d18}
+body:has(#view-taste:not([hidden])) .footer {display:none}
+body:has(#view-taste:not([hidden])) .topbar::before {background:#070d18;backdrop-filter:none;-webkit-backdrop-filter:none}
+#view-taste {
+  position:fixed;inset:var(--topbar-h) 0 var(--dock,0px);padding:0;overflow:hidden;
+  background:linear-gradient(163deg,#070d18,#091426 40%,#050c19 74%,#030710);
+  display:grid;grid-template-rows:auto 1fr auto;
+  --glass-map:linear-gradient(140deg,#19283bf5,#09111ff5);
+  --atlas-edge:clamp(18px,4vw,78px);--soft:#a5b5ca;color:#eff6ff
+}
+#view-taste svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#view-taste button:not(.btn) {border:0;background:transparent;cursor:pointer;color:inherit;font:inherit;transition:background .18s,color .18s}
+#view-taste button:not(.btn):hover {background:#b5daff12;color:white}
+#tasteSky,#tasteCanvas {position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#tasteSky {pointer-events:none}
+#tasteStage {position:relative;min-height:0;overflow:hidden;cursor:grab}
+#tasteCanvas:active {cursor:grabbing}
+#tasteCanvas:focus-visible {outline-offset:-3px}
+.atlas-tools,.atlas-foot {position:relative;display:flex;align-items:center;justify-content:space-between;margin:0 var(--atlas-edge);gap:16px}
+.atlas-tools {padding-top:clamp(10px,2.5vh,32px);z-index:3}
+#tasteFilter,.atlas-search label,.atlas-zoom {
+  display:flex;align-items:center;color:var(--soft);font-size:14px;border-radius:15px;
+  background:#aecbff09;border:1px solid #b1d1ff1c;box-shadow:inset 0 1px #ffffff04
+}
+#tasteFilter {padding:4px}
+#view-taste #tasteFilter button {display:flex;align-items:center;gap:8px;padding:0 clamp(10px,1.3vw,22px);height:38px;border-radius:11px}
+#tasteFilter b {font-size:15px;font-variant-numeric:tabular-nums;font-weight:550;color:#edf3ff}
+#tasteFilter i {width:7px;height:7px;border-radius:50%;background:var(--ink)}
+#view-taste #tasteFilter [aria-pressed=true] {background:#b7d6ff1c;color:white;box-shadow:inset 0 1px #e6f4ff21}
+.atlas-search {position:relative;width:clamp(210px,23vw,340px)}
+.atlas-search label {padding:0 13px;gap:11px;height:44px}
+.atlas-search label:focus-within {border-color:#8cbdff99}
+#tasteQuery {background:none;box-shadow:none;border:0;outline:none;font-size:14px;color:white;padding:0;min-width:0;height:100%;flex:1}
+#tasteQuery::placeholder {color:#98a9c0}
+.atlas-search kbd {border:1px solid #d0e5ff24;padding:1px 6px;border-radius:5px;font-size:12px}
+#tasteResults,.taste-panel,#tasteTip,#tasteEmpty {
+  background:var(--glass-map);box-shadow:0 18px 58px #0005;border:1px solid #c2ddff26;
+  border-radius:19px;position:absolute;z-index:2;color:var(--soft);font-size:14px
+}
+#tasteResults {top:calc(100% + 8px);right:0;min-width:100%;width:min(345px,90vw);padding:8px;max-height:45vh;overflow:auto}
+#tasteResults p {padding:12px;margin:0}
+#tasteTip {pointer-events:none;padding:12px 15px;max-width:min(270px,92%);line-height:1.65;border-radius:13px;overflow-wrap:anywhere;font-size:13px}
+#tasteTip strong {display:block;color:white;font-size:15px}
+#tasteEmpty {top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;padding:30px;width:min(370px,90%);line-height:1.6}
+#tasteEmpty strong {font-size:18px;color:white}
+#tasteProgress {display:block;width:100%;margin:18px auto 0;height:6px;accent-color:#8dbdff}
+#tasteEmpty p {margin:16px 0 22px}
+.atlas-foot {padding-bottom:clamp(15px,3vh,36px);font-size:13px;color:var(--soft)}
+#tasteLegend {display:flex;gap:19px}
+#tasteLegend span {display:flex;align-items:center;gap:7px}
+#tasteLegend span::before {content:"";display:block;width:6px;height:6px;border-radius:50%;background:#c0d9ff}
+#tasteLegend span:first-child::before {width:12px;height:12px;background:none;border:1px solid #afcef6;box-shadow:inset 0 0 0 2px #091223,inset 0 0 0 3px #7893b6}
+#tasteLegend span:nth-child(2)::before {width:9px;height:9px;background:#81a6d7;border:1px solid #c9defd}
+#tasteDetail {color:#8699b1;text-align:center;font-size:12.5px}
+.atlas-zoom {padding:2px}
+.atlas-zoom button,#tastePanelClose {width:40px;height:38px;display:grid;place-items:center;border-radius:12px}
+.atlas-zoom button:last-child {margin-left:5px;position:relative}
+.atlas-zoom button:last-child::before {content:"";position:absolute;left:-3px;width:1px;height:17px;background:#ffffff24}
+.taste-panel {width:322px;right:var(--atlas-edge);top:calc(70px + 3vh);max-height:calc(100% - 165px);overflow:auto;padding:24px;overscroll-behavior:contain;scrollbar-width:thin}
+#tastePanelClose {position:absolute;right:10px;top:10px}
+.tp-eyebrow {font-size:12px;letter-spacing:.08em;color:var(--ink)}
+.tp-poster {float:left;width:65px;height:96px;object-fit:cover;border-radius:8px;margin:0 14px 10px 0}
+#tastePanelBody h3 {clear:both}
+#tastePanel h2 {font-size:24px;color:white;line-height:1.3;overflow-wrap:anywhere;margin:8px 6px 6px 0}
+#tastePanel p {font-size:13px;line-height:1.6;margin:6px 0 0}
+#tastePanel h3 {font-size:13px;color:#c6d6e8;margin:20px 0 6px;padding-top:16px;border-top:1px solid #b9ceee22}
+#view-taste .tp-link {display:flex;align-items:center;gap:10px;justify-content:space-between;width:100%;font-size:14px;text-align:left;border-radius:9px;padding:8px;color:#e7f2ff}
+.tp-link span {min-width:0;overflow-wrap:anywhere}
+.tp-link small {font-size:12px;color:#9fafc4;flex:none}
+.tp-link img {width:30px;height:43px;border-radius:4px;object-fit:cover}
+.tp-link img+span {flex:1}
+#view-taste .tp-detail {color:#a7cbff;margin-top:10px;padding:5px 0}
+@media(max-width:940px){#tasteDetail {max-width:250px}}
+@media(max-width:759px) {
+  .atlas-tools {flex-direction:column;gap:10px;padding-top:8px}
+  .atlas-search,#tasteFilter {width:100%;max-width:490px}
+  .atlas-search label {height:38px;border-radius:12px}
+  .atlas-search kbd,#tasteDetail {display:none}
+  #tasteQuery {font-size:16px}
+  #tasteQuery::placeholder {font-size:14px}
+  #tasteFilter {justify-content:space-between;font-size:13px}
+  #view-taste #tasteFilter button {flex:1;justify-content:center;padding:0 2px;height:33px;gap:5px}
+  #tasteFilter b {font-size:13px}
+  #tasteFilter i {width:5px;height:5px}
+  #tasteLegend {gap:11px;font-size:12px}
+  #tasteLegend span {gap:4px}
+  .atlas-foot {gap:5px;padding-bottom:10px}
+  .taste-panel {top:auto;bottom:59px;left:var(--atlas-edge);width:auto;padding:17px;max-height:42%}
+  #tastePanel h2 {font-size:20px}
+  .atlas-zoom button {width:34px}
+  #tasteEmpty {padding:18px}
+}
+@media(max-width:360px){#view-taste {--atlas-edge:10px} #tasteLegend {gap:7px} #tasteFilter i {display:none}}
+@media(max-height:550px) {
+  .atlas-tools {padding-top:0;flex-direction:row}
+  .atlas-search {width:35%}
+  #tasteFilter {width:auto;min-width:57%}
+  .atlas-foot {padding-bottom:2px}
+  .taste-panel {top:54px;bottom:45px;max-height:none;left:auto;width:42%}
+  #tasteEmpty {padding:12px;max-height:70%;overflow:auto}
 }

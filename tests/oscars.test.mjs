@@ -84,6 +84,11 @@ test("地图按关数折返，切换片单与地图、选择任意关卡、完�
   const click=dataset=>handlers.click({target:{closest:()=>({dataset,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
   render();
   assert(root.innerHTML.includes('os-map'));
+  assert.equal(root.innerHTML.match(/class="os-ticket"/g).length,10);
+  assert.match(root.innerHTML,/progress max="10" value="0"/);
+  click({cabinet:""});
+  assert.match(root.innerHTML,/即可获得这一届的奖杯/);
+  click({cabinet:""});
   click({level:all[3].item.key});
   assert(root.innerHTML.includes('data-mark="'+all[3].item.key+'"'));
   click({mode:true});
@@ -91,6 +96,36 @@ test("地图按关数折返，切换片单与地图、选择任意关卡、完�
   click({mode:true});
   for (const f of editions[0].films) click({mark:f.item.key});
   assert(root.innerHTML.includes('第 98 届已集齐'));
+  assert.match(root.innerHTML,/progress max="10" value="10"/);
+  click({cabinet:""});
+  assert.match(root.innerHTML,/回看第 98 届，2026 年/);
+  assert.match(root.innerHTML,/奖杯柜 · 1/);
+  click({go:"0"});
+  assert.match(root.innerHTML,/aria-expanded="false" aria-controls="os-awards"/);
+  data.delete(all[0].item.key);
+  render();
+  assert.doesNotMatch(root.innerHTML,/class="os-win/);
+  assert.match(root.innerHTML,/奖杯柜 · 0/);
+  assert.match(root.innerHTML,/本届还差 1 张/);
   click({go:"1"});
   assert(root.innerHTML.includes('第 11 关'));
+});
+
+test("从详情补齐最后一部仍展示本届，切换账号后隐藏奖杯柜",()=>{
+  const handlers={};
+  const root={querySelector:()=>({focus(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v};
+  const entries=all.slice(0,9).map(done);
+  const fake={ns:"first",all:()=>entries};
+  const render=mountChallenge(root,fake,()=>{});
+  render();
+  entries.push(done(all[9]));
+  render();
+  assert.match(root.innerHTML,/第 98 届已集齐/);
+  handlers.click({target:{closest:()=>({dataset:{cabinet:""}})}});
+  assert.match(root.innerHTML,/回看第 98 届/);
+  fake.ns="other";
+  entries.length=0;
+  render();
+  assert.match(root.innerHTML,/奖杯柜 · 0/);
+  assert.doesNotMatch(root.innerHTML,/回看第 98 届/);
 });

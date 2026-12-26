@@ -48,14 +48,15 @@ export function layout(count, small) {
   const columns = Math.min(count, small ? 3 : count<=10 ? 5 : 4);
   const rows = Math.ceil(count/columns);
   const width = small ? 360 : 800;
-  const gap = small ? 104 : 145;
-  const height = rows*gap+(small?56:94);
+  // 竖版票根在相邻两排折返处也要留出选中标记的空间。
+  const gap = small ? 196 : 230;
+  const height = rows*gap+(small?32:42);
   const points = Array.from({length:count},(_,i)=>{
     const row = Math.floor(i/columns);
     const size = Math.min(columns,count-row*columns);
     const j = row%2 ? size-i%columns-1 : i%columns;
     const x = width*(.5 + (j-(size-1)/2)*.93/columns);
-    const y = gap*(row+.5) + (small?3:12) + (j%2?1:-1)*(small?7:15);
+    const y = gap*(row+.5) + 6 + (j%2?1:-1)*(small?4:8);
     return {x,y,row};
   });
   const links = points.slice(1).map((b,i)=>{

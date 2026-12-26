@@ -77,24 +77,32 @@ test("地图按关数折返，切换片单与地图、选择任意关卡、完�
     for (const {x,y} of points) assert(x>25 && x<width-25 && y>26 && y<height-40);
   }
   const handlers={};
-  const root={querySelector:()=>({focus(){},scrollIntoView(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v,scrollIntoView(){}};
+  const preview={};
+  const root={querySelector:s=>s===".os-mission"?preview:({focus(){},scrollIntoView(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v,scrollIntoView(){}};
   const data=new Map();
   const fake={ns:"x",all:()=>[...data.values()],get:k=>data.get(k),toggle:(item,status)=>data.set(item.key,{key:item.key,status})};
   const render=mountChallenge(root,fake,()=>{});
   const click=dataset=>handlers.click({target:{closest:()=>({dataset,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
   render();
   assert(root.innerHTML.includes('os-map'));
-  assert.equal(root.innerHTML.match(/class="os-ticket"/g).length,10);
+  assert.equal(root.innerHTML.match(/data-level=/g).length,10);
+  assert.equal(root.innerHTML.match(/class="os-ticket"/g).length,11); // 地图十张 + 选中大票
+  assert.equal(root.innerHTML.match(/class="os-seal"/g),null);
+  assert.match(root.innerHTML,/class="os-original">One Battle After Another/);
   assert.match(root.innerHTML,/progress max="10" value="0"/);
   click({cabinet:""});
   assert.match(root.innerHTML,/即可获得这一届的奖杯/);
   click({cabinet:""});
+  const board=root.innerHTML;
   click({level:all[3].item.key});
-  assert(root.innerHTML.includes('data-mark="'+all[3].item.key+'"'));
+  assert.equal(root.innerHTML,board);
+  assert.match(preview.outerHTML,/class="os-original">Frankenstein/);
+  assert(preview.outerHTML.includes('data-mark="'+all[3].item.key+'"'));
   click({mode:true});
   assert(root.innerHTML.includes('os-grid'));
   click({mode:true});
   for (const f of editions[0].films) click({mark:f.item.key});
+  assert.equal(root.innerHTML.match(/class="os-seal"/g).length,11);
   assert(root.innerHTML.includes('第 98 届已集齐'));
   assert.match(root.innerHTML,/progress max="10" value="10"/);
   click({cabinet:""});

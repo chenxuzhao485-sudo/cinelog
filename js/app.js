@@ -82,7 +82,7 @@ const app = {
   library: { tab: "overview", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
-  taste: { graph: null, backfilling: false, attempted: new Set() },
+  taste: { graph: null, genreName: {}, backfilling: false, attempted: new Set() },
 };
 
 /* 调试钩子：控制台里可以直接看引擎状态（不影响正常使用） */
@@ -200,7 +200,7 @@ async function bootData() {
       app.genres = g;
       app.genreName = Object.fromEntries([...g.movie, ...g.tv].map((x) => [x.id, x.name]));
       fillGenreSelects();
-      if(app.view==="taste" && app.taste.graph){app.taste.graph.genreName=app.genreName;app.taste.graph.refresh();}
+      if (app.view === "taste" && app.taste.graph) ensureTaste();
       renderSearchFilters();
     })
     .catch((err) => toast(err.message || "加载分类失败", "err"))
@@ -1374,21 +1374,158 @@ function wireDetail(details) {
 
 /** 首次进入才创建画布；之后只更新数据 */
 /* ============================ 口味标签 ============================ */
-async function ensureTaste() {
-  if(!app.taste.graph) {
-    const {createAtlas}=await import("./taste-view.js");
-    if(app.taste.graph||app.view!=="taste")return;
-    app.taste.graph=createAtlas(store);
+/** 某个标签下、你库里评分最高的几部片（只在该标签所在星系里找） */
+function tasteFilmsFor(id, limit = 4) {
+  const pipe = id.indexOf("|");
+  const cluster = pipe >= 0 ? id.slice(0, pipe) : "";
+  const raw = pipe >= 0 ? id.slice(pipe + 1) : id;
+  const sep = raw.indexOf(":");
+  const kind = raw.slice(0, sep);
+  const label = raw.slice(sep + 1);
+  const gid =
+    kind === "genre" ? Object.keys(app.genreName).find((k) => app.genreName[k] === label) : null;
+
+  const list = store.tastingEntries().filter((entry) => {
+    const f = entry.features;
+    if (!f) return false;
+
+    // 同一部片只属于一个星系，跨星系的片不该出现在这个标签下
+    if (cluster && galaxyOf(entry) !== cluster) return false;
+
+    if (kind === "tag") return (f.keywordNames || []).map((k) => String(k).toLowerCase()).includes(label);
+    if (kind === "brand") return (f.brands || []).includes(label);
+    if (kind === "country") return (f.countries || []).includes(label);
+    if (kind === "decade") return f.decade === label;
+    if (kind === "genre") return gid ? (f.genres || []).map(String).includes(String(gid)) : false;
+    return false;
+  });
+
+  return list
+    .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, limit);
+}
+
+/** 星系解锁状态：已解锁显示部数，未解锁显示进度 */
+
+function paintTasteLegend() {
+  const box = qs("#tasteLegend");
+  if (!box) return;
+  const graph = app.taste.graph;
+  if (!graph) return;
+  const open = (graph.galaxies || []).map((g) => `${g.label} ${g.count}`);
+  const locked = (graph.locked || []).map((g) => `${g.label} ${g.have}/${g.need}`);
+  box.replaceChildren();
+  const names = {genre:"类型",country:"地区",decade:"年代",brand:"系列",tag:"番剧标签"};
+  for (const [kind,name] of Object.entries(names)) {
+    if (!graph.nodes.some(n=>n.kind===kind)) continue;
+    const dot = document.createElement("span");
+    dot.style.color = "rgb("+graph.colors[kind]+")";
+    dot.textContent = "●";
+    box.append(dot, " "+name+"　");
   }
-  const graph=app.taste.graph;
-  graph.genreName=app.genreName;
-  graph.autoRotate=option("rotate",false);
-  graph.resize();
-  graph.refresh();
+  if (locked.length) box.append(document.createElement("br"),locked.join(" · "));
+  const empty = qs("#tasteEmpty");
+  empty.hidden = graph.nodes.length > 0;
+  if (!empty.hidden) {
+    const closest = [...graph.locked].sort((a, b) => b.have - a.have)[0];
+    const bar = qs("#tasteProgress");
+    bar.hidden = !!open.length || !closest;
+    if (!bar.hidden) {
+      bar.max = closest.need;
+      bar.value = closest.have;
+    }
+    qs("#tasteGoal").textContent = bar.hidden ? "暂时没有可展示的标签"
+      : !closest.have && graph.filter === "all" ? `同一类别集齐 ${closest.need} 部，点亮影谱`
+      : `再加 ${closest.need - closest.have} 部，点亮${closest.label}星系`;
+  }
+}
+
+/** 右侧详情面板 */
+function renderTastePanel(id) {
+  const panel = qs("#tastePanel");
+  const body = qs("#tastePanelBody");
+  if (!panel || !body) return;
+
+  const graph = app.taste.graph;
+  if (!id || !graph) {
+    panel.classList.remove("on");
+    setTimeout(() => {
+      if (!panel.classList.contains("on")) panel.hidden = true;
+    }, 240);
+    return;
+  }
+
+  const node = graph.nodes.find((n) => n.id === id);
+  if (!node) return;
+
+  const total = graph.nodes.reduce((s, n) => s + n.weight, 0) || 1;
+  const pct = Math.round((node.weight / total) * 100);
+  const kindLabel =
+    { genre: "类型", country: "国家 / 地区", decade: "年代", tag: "番剧标签" }[node.kind] || "标签";
+  const related = graph.neighborsOf ? graph.neighborsOf(id, 6) : [];
+  const films = tasteFilmsFor(id, 4);
+
+  body.innerHTML = `
+    <div class="tp-kicker">${kindLabel}</div>
+    <div class="tp-title">${escapeHtmlText(node.label)}</div>
+    <div class="tp-meta">${node.count} 部 · 权重占比 ${pct}%</div>
+    ${
+      related.length
+        ? `<div class="tp-sec">常一起出现</div><div class="tp-chips">${related
+            .map(
+              (r) =>
+                `<button class="tp-chip" data-taste-id="${escapeHtmlText(r.id)}" type="button">${escapeHtmlText(r.label)}</button>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    ${
+      films.length
+        ? `<div class="tp-sec">你库里的这类片</div><div class="tp-films">${films
+            .map(
+              (e) =>
+                `<div class="tp-film" data-open="${escapeHtmlText(e.key)}" role="button" tabindex="0">${
+                  e.poster ? `<img src="${escapeHtmlText(img.poster(e.poster, "w185"))}" alt="" loading="lazy" />` : ""
+                }<span>${escapeHtmlText(e.title || e.name || e.key || "")}</span></div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+  `;
+
+  panel.hidden = false;
+  requestAnimationFrame(() => panel.classList.add("on"));
+}
+
+async function ensureTaste() {
+  const canvas = qs("#tasteCanvas");
+  if (!canvas) return;
+
+  if (!app.taste.graph) {
+    // 影谱的建图和渲染有 28KB，第一次进这个页面才加载
+    const { TasteGraph } = await import("./taste-graph.js");
+    if (app.taste.graph || app.view !== "taste") return;
+    app.taste.genreName = { ...app.genreName };
+    app.taste.graph = new TasteGraph(canvas, {
+      store,
+      genreName: app.taste.genreName,
+    });
+    app.taste.graph.onSelect = (id) => {
+      paintTasteHint();
+    };
+    app.taste.graph.filter = qs('#tasteFilter [aria-pressed="true"]').dataset.tasteKind;
+  } else {
+    app.taste.genreName = { ...app.genreName };
+    app.taste.graph.genreName = app.taste.genreName;
+  }
+  app.taste.graph.autoRotate = option("rotate", true);
+  app.taste.graph.resize();
+  app.taste.graph.rebuild();
+  paintTasteHint();
   backfillCountries();
 }
 
-// 只补旧版缺失的字段。空数组是已查询且无匹配，不应在每次访问时重查。
+// 只补旧版缺失的字段，已查询过的空系列和空地区无需反复获取。
 async function backfillCountries() {
   const state=app.taste;
   if(state.backfilling||app.view!=="taste")return;
@@ -1425,6 +1562,17 @@ async function backfillCountries() {
   }
 }
 
+function paintTasteHint() {
+  const hint = qs("#tasteDetail");
+  const graph = app.taste.graph;
+  if (!graph || app.view !== "taste") return;
+  paintTasteLegend();
+  if (graph.nodes.length) graph.start();
+  else graph.stop();
+  if (!graph.nodes.some(n => n.id === graph.selected)) graph.selected = null;
+  renderTastePanel(graph.selected);
+  hint.textContent = graph.nodes.length && !graph.selected ? "拖动旋转 · 点击标签查看作品" : "";
+}
 /* ============================ 演员页 ============================ */
 
 async function openPerson(personId) {
@@ -1468,7 +1616,7 @@ function settingsHtml() {
     <div class="pref-line"><div><strong>推荐口味</strong><div class="hint">${preferenceNames(api.getUser()) || "根据看片记录推荐"}</div></div>
     <button id="changeTaste" class="btn btn--small" type="button">重选类别</button></div>
     <label class="pref-line"><span>省流量模式<small>关闭下一批推荐的后台预取</small></span><input type="checkbox" role="switch" data-option="saveData" ${option("saveData",false) ? "checked" : ""}></label>
-    <label class="pref-line"><span>影谱自动旋转<small>关闭后仍可拖动星系</small></span><input type="checkbox" role="switch" data-option="rotate" ${option("rotate",false) ? "checked" : ""}></label>
+    <label class="pref-line"><span>影谱自动旋转<small>关闭后仍可拖动星系</small></span><input type="checkbox" role="switch" data-option="rotate" ${option("rotate",true) ? "checked" : ""}></label>
   </section>
   <section>
   <div class="pref-line"><strong>云端同步</strong><span class="hint" id="prefSync" role="status">${syncLabel(qs("#syncDot")?.dataset.s)}</span></div>
@@ -1875,13 +2023,16 @@ function bindStore() {
     if (app.view === "challenge") showChallenge();
     if (app.view === "library") renderLibrary();
     if (app.view === "taste" && app.taste.graph) {
-      // 合并短时间内的片库修改和云端同步，避免打断交互。
+      // 后台回填时 store 会连续变化几百次，逐次重建会把画布刷空——
+      // 合并成一次延迟重建
       clearTimeout(app.taste.rebuildTimer);
       app.taste.rebuildTimer = setTimeout(() => {
         const graph = app.taste.graph;
-        if (!graph || app.view!=="taste") return;
+        if (!graph) return;
         graph.genreName = { ...app.genreName };
-        graph.refresh();
+        graph.rebuild();
+        graph.draw();
+        paintTasteHint();
       }, 700);
     }
     updateFeedHint();
@@ -1905,6 +2056,42 @@ function bindEvents() {
   qs("#btnPrivacy")?.addEventListener("click", openPrivacy);
 
   qs("#tasteSearch")?.addEventListener("click", () => setView("search"));
+  qs("#tasteFilter")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-taste-kind]");
+    if (!btn) return;
+    for (const other of qsa("#tasteFilter .seg")) other.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-pressed", "true");
+    const graph = app.taste.graph;
+    if (graph) {
+      graph.filter = btn.dataset.tasteKind;
+      graph.selected = null;
+      graph.hovered = null;
+      graph.rebuild();
+      graph.draw();
+    }
+    paintTasteHint();
+  });
+
+  qs("#tastePanelClose")?.addEventListener("click", () => {
+    const graph = app.taste.graph;
+    if (graph) {
+      graph.selected = null;
+      graph.draw();
+    }
+    paintTasteHint();
+  });
+
+  qs("#tastePanelBody")?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-taste-id]");
+    if (!chip) return;
+    const id = chip.dataset.tasteId;
+    const graph = app.taste.graph;
+    if (graph) {
+      graph.selected = id;
+      graph.draw();
+    }
+    renderTastePanel(id);
+  });
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
   qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
   const fab = qs("#btnFeedRefresh");

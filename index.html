@@ -253,40 +253,27 @@
 
   <!-- ================= 口味星系 ================= -->
   <section class="view" id="view-taste" role="tabpanel" aria-label="影谱" hidden>
-    <canvas id="tasteSky" aria-hidden="true"></canvas>
-    <div class="atlas-tools">
-      <div id="tasteFilter" role="group" aria-label="影谱范围"></div>
-      <div class="atlas-search">
-        <label><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6"/></svg>
-          <input type="search" id="tasteQuery" placeholder="在影谱中查找作品" aria-label="按片名或原名定位作品" autocomplete="off" aria-controls="tasteResults"/>
-          <kbd>/</kbd>
-        </label>
-        <div id="tasteResults" hidden></div>
-      </div>
-    </div>
     <div id="tasteStage">
-      <canvas id="tasteCanvas" aria-label="影谱。点击节点查看关联，或使用上方搜索定位作品。" tabindex="0"></canvas>
-      <div id="tasteTip" hidden></div>
+      <canvas id="tasteCanvas"></canvas>
     </div>
+    <p class="hint" id="tasteDetail"></p>
+    <div class="taste-filter segmented" id="tasteFilter" role="group" aria-label="星系范围">
+      <button class="seg" data-taste-kind="all" aria-pressed="true" type="button">全部</button>
+      <button class="seg" data-taste-kind="movie" aria-pressed="false" type="button">电影</button>
+      <button class="seg" data-taste-kind="tv" aria-pressed="false" type="button">剧集</button>
+      <button class="seg" data-taste-kind="anime" aria-pressed="false" type="button">动漫</button>
+    </div>
+    <div class="taste-legend" id="tasteLegend"></div>
     <div id="tasteEmpty" hidden>
       <strong id="tasteGoal" aria-live="polite"></strong>
       <progress id="tasteProgress" aria-label="影谱解锁进度"></progress>
-      <p>标记「看过」或「想看」，有标签的作品会计入影谱。</p>
+      <p class="hint">把喜欢的作品标为「看过」或「想看」，有标签的作品会计入影谱。</p>
       <button type="button" class="btn btn--primary" id="tasteSearch">搜索作品</button>
     </div>
     <aside class="taste-panel" id="tastePanel" hidden aria-live="polite">
-      <button id="tastePanelClose" type="button" aria-label="关闭关联详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
-      <div id="tastePanelBody"></div>
+      <button class="taste-panel__close" id="tastePanelClose" type="button" aria-label="关闭">✕</button>
+      <div class="taste-panel__body" id="tastePanelBody"></div>
     </aside>
-    <div class="atlas-foot">
-      <div id="tasteLegend"><span title="按类别内作品数量显示大小">内容类别</span><span title="按带有该标签的作品数量显示大小">标签</span><span title="按看过、想看和个人评分显示大小">作品</span></div>
-      <div id="tasteDetail"></div>
-      <div class="atlas-zoom" role="group" aria-label="视角">
-        <button type="button" data-scale="0.8" aria-label="缩小" title="缩小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-        <button type="button" data-scale="1.25" aria-label="放大" title="放大"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
-        <button type="button" id="tasteReset" aria-label="恢复初始视角" title="恢复初始视角"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 012-2h4M15 3h4a2 2 0 012 2v4M21 15v4a2 2 0 01-2 2h-4M9 21H5a2 2 0 01-2-2v-4M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button>
-      </div>
-    </div>
   </section>
   <!-- ================= 演员 / 导演 ================= -->
   <section class="view" id="view-challenge" role="tabpanel" aria-label="奥斯卡闯关" hidden></section>

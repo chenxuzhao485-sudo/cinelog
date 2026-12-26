@@ -1,363 +1,793 @@
-import { buildAtlas, layoutAtlas } from "./taste-model.js";
-import { distinctEntries } from "./anilist.js";
-import { sky, colors, symbol } from "./starlight.js";
-export { galaxyOf, isAnimeEntry } from "./kind.js";
+/* 口味星系图：把「口味画像」画成一张可以转的 3D 网络
+ *
+ * 节点 = 标签（类型 / 国家 / 年代），大小 = 你刷过的权重
+ * 连线 = 两个标签在同一部片里同时出现过，越粗越常一起出现
+ *
+ * 实现：纯 Canvas 2D，自己算 3D 投影，不引任何库。
+ *   - 力导向布局：所有节点互相排斥，有连线的互相吸引，整体被拉向球心
+ *   - 透视：screenX = x * f / (f + z)，越远越小越暗
+ *   - 按 z 排序后再画，近的盖住远的
+ */
 
-const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
-const font='system-ui, "Microsoft YaHei", sans-serif';
+import { sky, spark, hues } from "./starlight.js";
+const TAU = Math.PI * 2;
+
+/** 两个矩形是否相交（标签避让用） */
+function overlapsAny(rect, list) {
+  for (const r of list) {
+    if (
+      rect.x < r.x + r.w + 4 &&
+      rect.x + rect.w + 4 > r.x &&
+      rect.y < r.y + r.h + 2 &&
+      rect.y + rect.h + 2 > r.y
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* 番剧标签：只收常见 keyword，中英对照（TMDB 的 keyword 只有英文） */
+const ANIME_TAGS = {
+  harem: "后宫",
+  "school life": "校园",
+  isekai: "异世界",
+  mecha: "机甲",
+  "magical girl": "魔法少女",
+  "slice of life": "日常",
+  romance: "恋爱",
+  ecchi: "擦边",
+  sister: "妹妹",
+  "older sister": "姐姐",
+  "childhood friend": "青梅竹马",
+  tsundere: "傲娇",
+  yandere: "病娇",
+  "love triangle": "三角恋",
+  "coming of age": "成长",
+  tragedy: "悲剧",
+  "based on manga": "漫改",
+  "based on novel": "轻改",
+  "based on video game": "游改",
+  supernatural: "超自然",
+  "time travel": "时间旅行",
+  "high school": "高中",
+  friendship: "友情",
+  revenge: "复仇",
+  military: "军事",
+  space: "太空",
+  robot: "机器人",
+  demon: "妖魔",
+  ninja: "忍者",
+  samurai: "武士",
+  idol: "偶像",
+  music: "音乐",
+  sports: "运动",
+};
+
+/** 一部片算不算「动漫」：动画分类 16 就归动漫（规则在 kind.js，刷片 / 搜索共用） */
+import { isAnimeEntry, galaxyOf } from "./kind.js";
+
+export { isAnimeEntry, galaxyOf };
+
+/** 影谱的星系范围：全部 / 电影 / 剧集 / 动漫（和片库、刷片共用同一套分类） */
+function matchTasteFilter(entry, kind, brand) {
+  if (brand && !(entry?.features?.brands || []).includes(brand)) return false;
+  if (!kind || kind === "all") return true;
+  if (kind === "anime") return isAnimeEntry(entry);
+  // 剧集必须排除动漫，否则两个星系的成员会完全一样
+  if (kind === "tv") return entry?.type === "tv" && !isAnimeEntry(entry);
+  return entry?.type === kind;
+}
+
+/** 三个星系；攒够 MIN_GALAXY 部才会独立成团 */
+const GALAXIES = [
+  { key: "movie", label: "电影" },
+  { key: "tv", label: "剧集" },
+  { key: "anime", label: "动漫" },
+];
+const MIN_GALAXY = 10;
 
 export class TasteGraph {
-  constructor(canvas,{store,genreName={}}) {
-    this.canvas=canvas;
-    this.ctx=canvas.getContext("2d");
-    this.store=store;
-    this.genreName=genreName;
-    this.filter="all";
-    this.brand="";
-    this.nodes=[];
-    this.zoom=1;
-    this.panX=this.panY=this.turn=0;
-    this.selected=this.hovered=null;
-    this.running=false;
-    this.reduced=matchMedia("(prefers-reduced-motion: reduce)");
-    this.pointer=new Map();
-    this.events=new AbortController();
-    this.observer=new ResizeObserver(()=>this.resize());
-    this.observer.observe(canvas.parentElement);
-    document.addEventListener("visibilitychange",()=>this.invalidate(),{signal:this.events.signal});
-    this.reduced.addEventListener("change",()=>this.invalidate(),{signal:this.events.signal});
-    this.bindPointer();
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ store: any, genreName: Record<string, string> }} options
+   */
+  constructor(canvas, { store, genreName = {} } = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.store = store;
+    this.genreName = genreName;
+    this.filter = "all"; // all | movie | tv | anime
+    this.brand = ""; // 系列筛选：MCU / DCU …
+
+    this.nodes = [];
+    this.edges = [];
+    this.selected = null;
+    this.colors = hues;
+    this.hovered = null;
+    this.onSelect = null; // (id|null) => void
+
+    this.yaw = 0.4;
+    this.pitch = -0.25;
+    this.zoom = 1;
+    this.vYaw = 0; // 松手后的角速度
+    this.vPitch = 0;
+    this.dragging = false;
+    this.autoRotate = true;
+    this.reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    this.lastTouch = 0;
+
+    this.running = false;
+    this.frame = 0;
+    this.raf = 0;
+
+    this._onResize = this.resize.bind(this);
+    this._resizeObserver = new ResizeObserver(this._onResize);
+    this._resizeObserver.observe(canvas.parentElement || canvas);
+
+    this._bindPointer();
     this.resize();
   }
 
+  /* ---------------- 数据 ---------------- */
+
+  /** 从 store 重建节点和连线；返回 { nodes, edges } 便于外部展示统计 */
   rebuild() {
-    const data=buildAtlas(distinctEntries(this.store.tastingEntries()),this.genreName,this.filter,this.brand);
-    Object.assign(this,data);
-    this.hover(null);
-    if(!this.index.has(this.selected)) this.selected=null;
-    this.arrange();
-    this.focus(this.selected);
-    if(this.selected) this.center(this.index.get(this.selected),false);
-    this.invalidate();
-    return data;
-  }
-  arrange() {
-    if(!this.nodes.length){
-      this.major=this.labels=this.lines=[];
-      this.ctx.clearRect(0,0,this.width,this.height);
-      return;
+    const nodes = new Map();
+    const edges = new Map();
+
+    // 1) 先给每部片分星系：动画优先，其余按 type
+    const entries = this.store
+      .tastingEntries()
+      .filter((e) => e.features && matchTasteFilter(e, this.filter, this.brand));
+    const buckets = { movie: [], tv: [], anime: [] };
+    for (const entry of entries) {
+      buckets[galaxyOf(entry)].push(entry);
     }
-    layoutAtlas(this,this.width,this.height);
-    this.major=this.galaxies.flatMap(g=>[g.root,...g.facets]);
-    this.labels=this.galaxies.flatMap(g=>g.facets.slice(0,this.width<650?3:5));
-  }
-  resize() {
-    const w=this.canvas.clientWidth,h=this.canvas.clientHeight;
-    const dpr=Math.min(1.75,devicePixelRatio||1);
-    if(!w||!h||(this.width===w && this.height===h && this.dpr===dpr))return;
-    this.width=w;this.height=h;this.dpr=dpr;
-    this.canvas.width=Math.round(w*dpr);
-    this.canvas.height=Math.round(h*dpr);
-    this.ctx.setTransform(dpr,0,0,dpr,0,0);
-    sky(document.getElementById("tasteSky"),w,h);
-    this.arrange();
-    this.panX=this.panY=0;
-    if(this.selected)this.center(this.index.get(this.selected),false);
-    this.invalidate();
-  }
-  set autoRotate(value) {
-    this.rotate=value;
-    this.last=0;
-    this.invalidate();
-  }
-  get autoRotate() {return this.rotate;}
-  start() { this.running=true;this.invalidate(); }
-  stop() {
-    this.running=false;
-    this.hover(null);
-    this.pointer.clear();
-    this.drag=this.motion=null;
-    this.last=0;
-    cancelAnimationFrame(this.raf);this.raf=0;
-  }
-  invalidate() {
-    if(!this.running||this.raf||document.hidden)return;
-    this.raf=requestAnimationFrame(t=>{
-      this.raf=0;
-      const spin=this.rotate&&!this.reduced.matches&&!this.selected&&!this.hovered&&!this.pointer.size&&!this.motion;
-      if(spin) {
-        const dt=t-this.last;
-        if(this.last && dt<40){this.invalidate();return;}
-        this.turn+=Math.min(70,dt)*.000036;
-        this.last=t;
-        this.invalidate();
-      } else this.last=0;
-      if(this.motion){
-        const {time,x,y,z,dx,dy,dz}=this.motion;
-        const k=clamp((t-time)/330,0,1);
-        const f=1-(1-k)**3;
-        this.panX=x+dx*f;this.panY=y+dy*f;this.zoom=z+dz*f;
-        if(k<1)this.invalidate();
-        else this.motion=null;
-      }
-      this.draw();
+
+    // 2) 攒够数量才解锁成独立星系
+    const active = GALAXIES.filter((g) => buckets[g.key].length >= MIN_GALAXY);
+    const visible = new Set(active.map((g) => g.key));
+    this.galaxies = active.map((g) => ({ ...g, count: buckets[g.key].length }));
+    this.locked = GALAXIES.filter((g) =>
+      (this.filter === "all" || this.filter === g.key) && !visible.has(g.key)
+    ).map((g) => ({
+      key: g.key,
+      label: g.label,
+      have: buckets[g.key].length,
+      need: MIN_GALAXY,
+    }));
+
+    // 3) 星系中心在环上排开
+    const centers = {};
+    const radius = 340;
+    active.forEach((g, i) => {
+      const angle = (Math.PI * 2 * i) / Math.max(1, active.length) - Math.PI / 2;
+      centers[g.key] = {
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius * 0.32,
+        z: Math.sin(angle) * radius,
+      };
     });
-  }
-  move(x,y,z,animate=true) {
-    if(animate&&!this.reduced.matches) {
-      this.motion={time:performance.now(),x:this.panX,y:this.panY,z:this.zoom,dx:x-this.panX,dy:y-this.panY,dz:z-this.zoom};
-    } else {
-      this.motion=null;this.panX=x;this.panY=y;this.zoom=z;
+    this.centers = centers;
+
+    // 番剧标签：只保留出现 ≥2 次的高频 keyword，最多 12 个
+    const tagCount = new Map();
+    for (const entry of buckets.anime) {
+      for (const kw of entry.features.keywordNames || []) {
+        const en = String(kw).toLowerCase();
+        if (!ANIME_TAGS[en]) continue;
+        tagCount.set(en, (tagCount.get(en) || 0) + 1);
+      }
     }
-    this.invalidate();
-  }
-  // 旋转各自的局部坐标，不让一个星系挡住另一个星系。
-  project(n) {
-    const g=n.group;
-    const c=this.cos,s=this.sin;
-    n.wx=g.x+g.rx*(n.u*c-n.v*s);
-    n.wy=g.y+g.ry*(n.u*s+n.v*c);
-    n.sx=(n.wx-this.width/2)*this.zoom+this.width/2+this.panX;
-    n.sy=(n.wy-this.height/2)*this.zoom+this.height/2+this.panY;
-    n.sr=n.r*clamp(Math.sqrt(this.zoom),.78,n.entry?2.5:1.4);
-    n.visible=n.sx>=-n.sr && n.sy>=-n.sr && n.sx<=this.width+n.sr && n.sy<=this.height+n.sr;
-  }
-  center(n,animate=true) {
-    this.cos=Math.cos(this.turn); this.sin=Math.sin(this.turn);
-    this.project(n);
-    const side=this.width>=760;
-    const z=n.entry?Math.max(1.65,this.zoom):Math.max(1,this.zoom);
-    const shift=side?Math.min(185,this.width*.21):0;
-    this.move((this.width/2-n.wx)*z-shift,(this.height/2-n.wy)*z-(side?0:this.height*.19),z,animate);
-  }
-  scale(k,x=this.width/2,y=this.height/2) {
-    const z=clamp(this.zoom*k,.55,7);
-    const f=1-z/this.zoom;
-    this.hover(null);
-    this.move(this.panX+(x-this.width/2-this.panX)*f,this.panY+(y-this.height/2-this.panY)*f,z,false);
-  }
-  reset() {
-    this.turn=0;
-    this.selected=null;
-    this.hover(null);
-    this.focus(null);
-    if(this.displaced){this.arrange();this.displaced=false;}
-    this.move(0,0,1);
-    this.onSelect?.(null);
-  }
-  select(id,locate=false) {
-    this.selected=this.index.has(id)?id:null;
-    this.hover(null);
-    this.focus(this.selected);
-    this.onSelect?.(this.selected);
-    const n=this.index.get(this.selected);
-    if(n && (locate || (this.width<760 ? n.sy>this.height*.39 : n.sx>this.width-405))) this.center(n);
-    this.invalidate();
-  }
-  hover(n) {
-    const id=n?.id||null;
-    if(this.hovered===id)return;
-    this.hovered=id;
-    this.canvas.style.cursor=n?"pointer":"grab";
-    this.onHover?.(n);
-    if(!this.selected)this.focus(id);
-    this.invalidate();
-  }
-  focus(id) {
-    const n=this.index?.get(id);
-    this.active=n;
-    this.lit=new Set();
-    this.rays=[];
-    this.related=[];
-    if(!n)return;
-    this.lit.add(n);
-    for(const other of n.links.keys())this.lit.add(other);
-    // 选中作品时，通过共有类型或标签找近邻。每段线都经过实际共有的标签。
-    if(n.entry) {
-      const hits=new Map();
-      for(const a of n.facets) {
-        if(!["genre","tag","brand"].includes(a.kind))continue;
-        for(const b of a.links.keys()) if(b.entry && b!==n) {
-          if(!hits.has(b))hits.set(b,[]);
-          hits.get(b).push(a);
+    const activeTags = new Set(
+      [...tagCount.entries()]
+        .filter(([, n]) => n >= 2)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([en]) => en),
+    );
+
+    const bump = (cluster, kind, label, weight, key) => {
+      if (!label) return null;
+      const id = `${cluster}|${kind}:${key || label}`;
+      let node = nodes.get(id);
+      if (!node) {
+        node = {
+          id, cluster, kind, label, key: key || label,
+          weight: 0, count: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+        };
+        nodes.set(id, node);
+      }
+      node.weight += weight;
+      node.count += 1;
+      return id;
+    };
+
+    for (const g of active) {
+      for (const entry of buckets[g.key]) {
+        const f = entry.features;
+        const w = entry.status === "watched" ? (entry.rating > 0 ? 0.5 + entry.rating / 10 : 1) : 0.5;
+
+        const ids = [];
+        for (const gid of f.genres || []) {
+          const name = this.genreName[gid] ?? this.genreName[String(gid)];
+          if (name) ids.push(bump(g.key, "genre", name, w));
+        }
+        for (const country of f.countries || []) ids.push(bump(g.key, "country", country, w));
+        if (f.decade) ids.push(bump(g.key, "decade", f.decade, w));
+
+        // 系列（MCU / DCU …）：每个星系单独成球
+        for (const brand of f.brands || []) {
+          ids.push(bump(g.key, "brand", brand, w * 1.4));
+        }
+
+        // 只有动漫星系加番剧标签
+        if (g.key === "anime") {
+          for (const kw of f.keywordNames || []) {
+            const en = String(kw).toLowerCase();
+            if (activeTags.has(en)) ids.push(bump("anime", "tag", ANIME_TAGS[en], w, en));
+          }
+        }
+
+        const clean = ids.filter(Boolean);
+        for (let i = 0; i < clean.length; i += 1) {
+          for (let j = i + 1; j < clean.length; j += 1) {
+            const key = clean[i] < clean[j] ? `${clean[i]}|${clean[j]}` : `${clean[j]}|${clean[i]}`;
+            const edge = edges.get(key) || { source: clean[i], target: clean[j], weight: 0 };
+            edge.weight += w;
+            edges.set(key, edge);
+          }
         }
       }
-      this.related=[...hits].sort((a,b)=>b[1].length-a[1].length||b[0].weight-a[0].weight).slice(0,4);
-      for(const [b,via] of this.related) {
-        this.lit.add(b);
-        this.rays.push(b.links.get(via[0]));
+    }
+
+    const list = [...nodes.values()]
+      .filter((n) => n.count > 0)
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 90);
+
+    const keep = new Set(list.map((n) => n.id));
+    this.edges = [...edges.values()].filter((e) => keep.has(e.source) && keep.has(e.target));
+
+    // 每个标签保留最强的三条关联，点选时再展开全部。
+    this.visibleEdges = new Set();
+    const degree = new Map();
+    const ranked = this.edges.slice().sort((a,b)=>b.weight-a.weight);
+    this.peakEdge = ranked[0]?.weight || 1;
+    for (const edge of ranked) {
+      for (const id of [edge.source,edge.target]) {
+        if ((degree.get(id)||0) < 3) this.visibleEdges.add(edge);
+        degree.set(id,(degree.get(id)||0)+1);
       }
     }
-    const links=[...n.links.values()].sort((a,b)=>b.weight-a.weight);
-    for(const e of links) {
-      if(this.rays.length>=20)break;
-      this.rays.push(e);
+    // 4) 初始位置落在各自星系中心附近
+    list.forEach((node) => {
+      const c = centers[node.cluster] || { x: 0, y: 0, z: 0 };
+      node.x = c.x + (Math.random() - 0.5) * 130;
+      node.y = c.y + (Math.random() - 0.5) * 130;
+      node.z = c.z + (Math.random() - 0.5) * 130;
+    });
+
+    this.nodes = list;
+    this.maxWeight = Math.max(1, ...list.map((n) => n.weight));
+    this.layout(260);
+    this.fit();
+    return { nodes: this.nodes, edges: this.edges };
+  }
+
+  /** 按当前画布大小自动缩放，别让图缩在中间一小坨 */
+  fit() {
+    if (!this.nodes.length) return;
+    const saved = this.zoom;
+    this.zoom = 1;
+    let maxX = 1;
+    let maxY = 1;
+    for (const node of this.nodes) {
+      const p = this.project(node);
+      maxX = Math.max(maxX, Math.abs(p.x - this.width / 2));
+      maxY = Math.max(maxY, Math.abs(p.y - this.height / 2));
+    }
+    const next = Math.min(this.height*.37/maxY,this.width*.43/maxX);
+    this.zoom = Math.max(.28,Math.min(5,next));
+    this.maxXAtFit = maxX;
+    this.fitZoom = this.zoom;
+    if (!Number.isFinite(this.zoom)) this.zoom = saved;
+  }
+
+  /** 力导向布局：迭代若干轮，让结构稳定下来 */
+  layout(iterations = 200) {
+    const nodes = this.nodes;
+    if (!nodes.length) return;
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const alphaStart = 1;
+
+    for (let step = 0; step < iterations; step += 1) {
+      const alpha = alphaStart * (1 - step / iterations);
+      // 排斥
+      for (let i = 0; i < nodes.length; i += 1) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const b = nodes[j];
+          let dx = a.x - b.x;
+          let dy = a.y - b.y;
+          let dz = a.z - b.z;
+          let d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < 1e-3) {
+            dx = Math.random() - 0.5;
+            dy = Math.random() - 0.5;
+            dz = Math.random() - 0.5;
+            d2 = 1;
+          }
+          const d = Math.sqrt(d2);
+          const force = (13000 / d2) * alpha;
+          const fx = (dx / d) * force;
+          const fy = (dy / d) * force;
+          const fz = (dz / d) * force;
+          a.vx += fx;
+          a.vy += fy;
+          a.vz += fz;
+          b.vx -= fx;
+          b.vy -= fy;
+          b.vz -= fz;
+        }
+      }
+
+      // 连线吸引
+      for (const edge of this.edges) {
+        const a = byId.get(edge.source);
+        const b = byId.get(edge.target);
+        if (!a || !b) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+        const force = (d - 150) * 0.009 * alpha * Math.min(3, edge.weight);
+        const fx = (dx / d) * force;
+        const fy = (dy / d) * force;
+        const fz = (dz / d) * force;
+        a.vx += fx;
+        a.vy += fy;
+        a.vz += fz;
+        b.vx -= fx;
+        b.vy -= fy;
+        b.vz -= fz;
+      }
+
+      // 各自星系的向心力 + 阻尼
+      for (const node of nodes) {
+        const c = this.centers && this.centers[node.cluster];
+        const cx = c ? c.x : 0;
+        const cy = c ? c.y : 0;
+        const cz = c ? c.z : 0;
+        node.vx += (cx - node.x) * 0.0022 * alpha;
+        node.vy += (cy - node.y) * 0.0022 * alpha;
+        node.vz += (cz - node.z) * 0.0022 * alpha;
+        node.x += node.vx * 0.5;
+        node.y += node.vy * 0.5;
+        node.z += node.vz * 0.5;
+        node.vx *= 0.72;
+        node.vy *= 0.72;
+        node.vz *= 0.72;
+      }
+    }
+
+    this.relaxCollisions();
+    this.center();
+  }
+
+  /** 把图形的重心移到原点，缩放时才是绕着正中放大 */
+  center() {
+    if (!this.nodes.length) return;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (const node of this.nodes) {
+      cx += node.x;
+      cy += node.y;
+      cz += node.z;
+    }
+    cx /= this.nodes.length;
+    cy /= this.nodes.length;
+    cz /= this.nodes.length;
+    for (const node of this.nodes) {
+      node.x -= cx;
+      node.y -= cy;
+      node.z -= cz;
     }
   }
 
-  draw() {
-    const ctx=this.ctx;
-    const w=this.width,h=this.height;
-    ctx.clearRect(0,0,w,h);
-    this.labelHits=[];
-    if(!this.nodes.length)return;
-    this.cos=Math.cos(this.turn);this.sin=Math.sin(this.turn);
-    for(const n of this.nodes) {
-      this.project(n);
-      if(n.entry && n.minZoom>this.zoom && !(this.active?.entry && this.lit.has(n)) && n.id!==this.hovered) n.visible=false;
-    }
-    const active=this.active;
-    const stroke=({a,b},lit=false)=>{
-      ctx.strokeStyle=colors[a.cluster];
-      ctx.lineWidth=lit?1:.75;
-      ctx.globalAlpha=lit ? .68:active ? .055:(a.entry||b.entry) ? .21:.34;
-      ctx.beginPath();ctx.moveTo(a.sx,a.sy);ctx.lineTo(b.sx,b.sy);ctx.stroke();
-    };
-    const mobile=w<650;
-    ctx.textAlign="center";ctx.textBaseline="middle";
-    const paint=n=>{
-      if(!n.visible)return;
-      const focus=n===active||n.id===this.hovered;
-      ctx.globalAlpha=active&&!this.lit.has(n)&&!focus ? .19:n.entry&&!active ? .68:1;
-      symbol(ctx,n,n.sx,n.sy,n.sr,focus);
-      if(n.kind==="group") {
-        ctx.font="600 "+clamp(n.sr*.53,13,22)+"px "+font;
-        ctx.fillStyle="#f2f8ff";
-        ctx.fillText(n.label,n.sx,n.sy);
+  /** 把挨得太近的球推开，标签才不会糊成一坨 */
+  relaxCollisions() {
+    const nodes = this.nodes;
+    for (let round = 0; round < 24; round += 1) {
+      for (let i = 0; i < nodes.length; i += 1) {
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const a = nodes[i];
+          const b = nodes[j];
+          const minDist = this.radiusOf(a) + this.radiusOf(b) + 30;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.001;
+          if (d >= minDist) continue;
+          const push = (minDist - d) / d / 2;
+          a.x -= dx * push;
+          a.y -= dy * push;
+          a.z -= dz * push;
+          b.x += dx * push;
+          b.y += dy * push;
+          b.z += dz * push;
+        }
       }
-    };
-    const blocks=[];
-    for(const n of this.major) {
-      if(!n.visible)continue;
-      const r=n.sr*(n.kind==="group"?1.32:1);
-      blocks.push({x:n.sx-r,y:n.sy-r,w:2*r,h:2*r});
-    }
-    const label=n=>{
-      if(!n.visible||n.kind==="group")return;
-      const current=n===active;
-      const size=mobile?12:current||n.entry?16:15;
-      ctx.font=(current?"600 ":"500 ")+size+"px "+font;
-      const text=n.label.length>16?n.label.slice(0,15)+"…":n.label;
-      const width=ctx.measureText(text).width+6,height=size+6;
-      const distance=n.sr+height/2+4;
-      const side=n.sr+width/2+4;
-      const options=[[0,distance],[0,-distance],[side,0],[-side,0]];
-      for (const sign of [1,-1]) for(const d of [distance,-distance]) options.push([sign*width*.42,d],[sign*side,d*.65],[sign*width*.25,1.45*d]);
-      for(const [dx,dy] of options) {
-        const x=n.sx+dx-width/2,y=n.sy+dy-height/2;
-        if(x<3||x+width>w-3||y<1||y+height>h-1)continue;
-        if(blocks.some(b=>x<b.x+b.w+2&&x+width+2>b.x&&y<b.y+b.h+2&&y+height+2>b.y))continue;
-        const rect={x,y,w:width,h:height,node:n,text,font:ctx.font};
-        blocks.push(rect);this.labelHits.push(rect);
-        break;
-      }
-    };
-    if(active) {
-      label(active);
-      const neighbors=[...active.links.keys()].filter(n=>!n.entry).sort((a,b)=>b.weight-a.weight);
-      for(const n of neighbors.slice(0,mobile?5:10))label(n);
-    } else {
-      for(const n of this.labels)label(n);
-    }
-    // 先给分类文字留白。被遮住的小节点在放大或定位后重新出现。
-    for(const n of this.works) {
-      if(n.visible && !this.lit.has(n) && this.labelHits.some(b=>
-        Math.abs(n.sx-b.x-b.w/2)<b.w/2+n.sr && Math.abs(n.sy-b.y-b.h/2)<b.h/2+n.sr))n.visible=false;
-    }
-    for(const edge of this.lines) {
-      if((edge.a.entry&&!edge.a.visible)||(edge.b.entry&&!edge.b.visible))continue;
-      stroke(edge);
-    }
-    for(const edge of this.rays)stroke(edge,true);
-    for(const n of this.works)paint(n);
-    for(const n of this.major)paint(n);
-    ctx.globalAlpha=1;
-    ctx.lineJoin="round";ctx.lineWidth=4;ctx.strokeStyle="#060f1df0";
-    for(const b of this.labelHits) {
-      ctx.font=b.font;
-      ctx.strokeText(b.text,b.x+b.w/2,b.y+b.h/2);
-      ctx.fillStyle=b.node===active?"#fff":colors[b.node.cluster];
-      ctx.fillText(b.text,b.x+b.w/2,b.y+b.h/2);
     }
   }
-  pick(x,y) {
-    const label=this.labelHits?.find(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
-    if(label)return label.node;
-    let best=null,dist=Infinity;
-    for(const n of this.nodes) {
-      if(!n.visible)continue;
-      const d=(n.sx-x)**2+(n.sy-y)**2;
-      if(d<=n.sr**2)return n;
-      if(d<dist && d<(this.width<650?14:9)**2){best=n;dist=d;}
+
+  resize() {
+    const parent = this.canvas.parentElement || this.canvas;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(280, parent.clientWidth);
+    const h = Math.max(280, parent.clientHeight || 420);
+    this.width = w;
+    this.height = h;
+    this.aspect = Math.max(1, Math.min(1.9, w / h));
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+
+    let last = -Infinity;
+    const tick = (now) => {
+      if (!this.running) return;
+      if (!this.dragging && now-last < 30) {
+        this.raf=requestAnimationFrame(tick);
+        return;
+      }
+      last=now;
+      this.frame += 1;
+      // 惯性：松手后继续转，慢慢停下来
+      if (!this.dragging && (Math.abs(this.vYaw) > 1e-4 || Math.abs(this.vPitch) > 1e-4)) {
+        this.yaw += this.vYaw;
+        this.pitch = Math.max(-1.2, Math.min(1.2, this.pitch + this.vPitch));
+        this.vYaw *= 0.955;
+        this.vPitch *= 0.955;
+        if (Math.abs(this.vYaw) < 1e-4) this.vYaw = 0;
+        if (Math.abs(this.vPitch) < 1e-4) this.vPitch = 0;
+      } else if (this.autoRotate && !this.reduced && !this.selected && !this.dragging && Date.now() - this.lastTouch > 3000) {
+        this.yaw += 0.0012;
+      }
+      this.draw();
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop() {
+    this.running = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  project(node) {
+    const cosY = Math.cos(this.yaw);
+    const sinY = Math.sin(this.yaw);
+    const cosP = Math.cos(this.pitch);
+    const sinP = Math.sin(this.pitch);
+
+    // 先绕 Y 转，再绕 X 转
+    const x1 = node.x * cosY - node.z * sinY;
+    const z1 = node.x * sinY + node.z * cosY;
+    const y1 = node.y * cosP - z1 * sinP;
+    const z2 = node.y * sinP + z1 * cosP;
+
+    // 透视只做远近衰减；缩放单独乘，保证「放大 N 倍」就是 N 倍
+    const f = 900;
+    const persp = f / (f + z2 + 500);
+    const zoom = this.zoom;
+    const aspect = this.aspect || 1;
+    return {
+      x: this.width / 2 + x1 * persp * zoom * aspect,
+      y: this.height / 2 + y1 * persp * zoom,
+      scale: persp * Math.min(2.2, Math.max(0.45, zoom)),
+      depth: z2,
+    };
+  }
+
+  radiusOf(node) {
+    return 4.5 + Math.sqrt(node.weight / this.maxWeight) * 15;
+  }
+
+  screenRadius(node,p) {
+    return (this.width < 640 ? .78 : 1) * (6 + this.radiusOf(node)*1.25) * Math.max(.8, Math.min(1.55,p.scale));
+  }
+
+  draw() {
+    this.labelHits = [];
+    const ctx = this.ctx;
+    if (!ctx) return;
+    sky(this);
+    if (!this.nodes.length) return;
+
+    const projected = new Map();
+    for (const node of this.nodes) projected.set(node.id, this.project(node));
+
+    const focus = this.selected || this.hovered;
+    const neighbors = new Set();
+    if (focus) {
+      for (const edge of this.edges) {
+        if (edge.source === focus) neighbors.add(edge.target);
+        if (edge.target === focus) neighbors.add(edge.source);
+      }
+    }
+
+    const fogOf = depth => Math.max(.32,Math.min(1,.76-depth/1350));
+    const time = this.reduced ? 0 : performance.now()*.001;
+    ctx.save();
+    ctx.globalCompositeOperation="lighter";
+    let index=0;
+    for (const edge of this.edges) {
+      const a=projected.get(edge.source), b=projected.get(edge.target);
+      const lit=focus && (edge.source===focus || edge.target===focus);
+      if (!lit && !this.visibleEdges.has(edge)) continue;
+      const strength=Math.min(1,Math.sqrt(edge.weight/this.peakEdge));
+      const alpha=(lit ? .72 : focus ? .033 : .065+strength*.29)*fogOf((a.depth+b.depth)/2);
+      ctx.beginPath();
+      ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y);
+      ctx.strokeStyle="rgba(97,171,255,"+alpha*.24+")";
+      ctx.lineWidth=lit?6:3; ctx.stroke();
+      ctx.strokeStyle="rgba(161,215,255,"+alpha+")";
+      ctx.lineWidth=lit?1.45:.48+strength*.74; ctx.stroke();
+      const phase=++index*.61803;
+      if(lit || strength>.32) {
+        const t=(phase+time*(.07+.07*strength))%1;
+        spark(ctx,"country",a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,lit?3:1.5,alpha);
+      }
+    }
+    ctx.restore();
+
+    // 节点：远的先画
+    const order = [...this.nodes].sort((p, q) => (projected.get(q.id).depth || 0) - (projected.get(p.id).depth || 0));
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const placed = [];
+
+    for (const node of order) {
+      const p = projected.get(node.id);
+      const dim = focus && node.id !== focus && !neighbors.has(node.id);
+      const fog=fogOf(p.depth);
+      const r=this.screenRadius(node,p);
+      ctx.save();
+      ctx.globalCompositeOperation="source-over";
+      spark(ctx,node.kind,p.x,p.y,r,dim ? .19 : fog);
+      ctx.restore();
+      if (node.id === focus) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 5, 0, TAU);
+        ctx.strokeStyle = "rgba(233,237,246,0.9)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 11, 0, TAU);
+        ctx.strokeStyle = "rgba(233,237,246,0.18)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+    }
+
+    const mobile = this.width < 640;
+    const top = this.width < 1000 ? 114 : 70;
+    const bottom = this.height - 42;
+    const groups = [];
+    const badge = (text,x,y,node=null) => {
+      const size = (mobile ? 14 : 16) + (node ? 0 : 3);
+      ctx.font = "bold "+size+"px Microsoft YaHei, sans-serif";
+      const w = Math.ceil(ctx.measureText(text).width)+28, h = size+(node ? 10 : 16);
+      const rect = {x:x-w/2,y:y-h/2,w,h};
+      if (rect.x<4 || rect.x+w>this.width-4 || rect.y<top || rect.y+h>bottom || overlapsAny(rect,placed)) return false;
+      placed.push(rect);
+      ctx.beginPath();
+      ctx.roundRect(rect.x,rect.y,w,h,h/2);
+      ctx.fillStyle = node ? "rgba(4,10,24,.8)" : "#122239ee";
+      ctx.fill();
+      ctx.strokeStyle = node ? "#ffffff32" : "#bddaffaa";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (node) {
+        this.labelHits.push({...rect,node});
+        ctx.fillStyle = "rgb("+hues[node.kind]+")";
+        ctx.beginPath();
+        ctx.arc(rect.x+10,y,3.5,0,TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#fff";
+      ctx.fillText(text,x+(node?4:0),y);
+      return true;
+    };
+    for (const g of this.galaxies || []) {
+      const nodes = this.nodes.filter(n => {
+        const p=projected.get(n.id);
+        return n.cluster===g.key && p.x>=0 && p.x<this.width && p.y>=0 && p.y<this.height;
+      });
+      if (!nodes.length) continue;
+      const points=nodes.map(n=>projected.get(n.id));
+      const x=Math.max(78,Math.min(this.width-78,points.reduce((a,p)=>a+p.x,0)/points.length));
+      const y=Math.min(bottom-20,Math.max(top+20,Math.min(...points.map(p=>p.y))-52));
+      for (const dy of [0,42,-42,84,-84]) {
+        if (badge(g.label+" · "+g.count+" 部",x,y+dy)) break;
+      }
+      const score=n=>Number(n.id===this.selected)*10+Number(n.kind==="genre")*.45+n.weight/this.maxWeight;
+      groups.push(nodes.sort((a,b)=>score(b)-score(a)));
+    }
+    const detail = Math.min(2, Math.max(1, this.zoom / (this.fitZoom || 1)));
+    const limit = Math.round((mobile ? 10 : 21) * detail);
+    for (let i=0; i<Math.max(0,...groups.map(g=>g.length)) && this.labelHits.length<limit; i++) {
+      for (const group of groups) {
+        const node=group[i];
+        if (!node) continue;
+        const p=projected.get(node.id);
+        const d=this.screenRadius(node,p)*.65+15;
+        for (const dy of [d,-d]) {
+          if (badge(node.label,p.x,p.y+dy,node)) break;
+        }
+      }
+    }
+  }
+
+  /* ---------------- 交互 ---------------- */
+
+  _bindPointer() {
+    const canvas = this.canvas;
+    let dragging = false;
+    let moved = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    const down = (event) => {
+      dragging = true;
+      this.dragging = true;
+      this.vYaw = 0;
+      this.vPitch = 0;
+      moved = 0;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      this.lastTouch = Date.now();
+      canvas.setPointerCapture?.(event.pointerId);
+    };
+
+    const move = (event) => {
+      this.lastTouch = Date.now();
+      if (dragging) {
+        const dx = event.clientX - lastX;
+        const dy = event.clientY - lastY;
+        lastX = event.clientX;
+        lastY = event.clientY;
+        moved += Math.abs(dx) + Math.abs(dy);
+        this.yaw += dx * 0.006;
+        this.pitch = Math.max(-1.2, Math.min(1.2, this.pitch + dy * 0.005));
+        // 记录瞬时角速度，松手后按这个继续转
+        this.vYaw = this.vYaw * 0.6 + dx * 0.006 * 0.4;
+        this.vPitch = this.vPitch * 0.6 + dy * 0.005 * 0.4;
+      } else {
+        const hit = this.pick(event);
+        this.hovered = hit?.id || null;
+        canvas.style.cursor = hit ? "pointer" : "grab";
+      }
+    };
+
+    const up = (event) => {
+      if (dragging && moved < 6) {
+        // 单击不算拖拽：清掉惯性，别让点一下之后球还在转
+        this.vYaw = 0;
+        this.vPitch = 0;
+        const hit = this.pick(event);
+        this.selected = hit && hit.id !== this.selected ? hit.id : null;
+        this.onSelect?.(this.selected);
+      }
+      dragging = false;
+      this.dragging = false;
+      this.lastTouch = Date.now();
+      // 拖得越多，松手后滑得越久（但有个上限）
+      this.vYaw = Math.max(-0.12, Math.min(0.12, this.vYaw * 1.6));
+      this.vPitch = Math.max(-0.1, Math.min(0.1, this.vPitch * 1.6));
+    };
+
+    canvas.addEventListener("pointerdown", down);
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("pointerleave", () => {
+      this.hovered = null;
+    });
+
+    canvas.addEventListener(
+      "wheel",
+      (event) => {
+        event.preventDefault();
+        this.lastTouch = Date.now();
+        this.zoom = Math.max(0.28, Math.min(7, this.zoom * (event.deltaY > 0 ? 0.9 : 1.12)));
+      },
+      { passive: false },
+    );
+
+    canvas.addEventListener("dblclick", () => {
+      this.selected = null;
+      this.onSelect?.(null);
+      this.hovered = null;
+      this.yaw = 0.4;
+      this.pitch = -0.25;
+      this.fit();
+    });
+
+    // 双指缩放
+    let pinch = 0;
+    canvas.addEventListener("touchmove", (event) => {
+      if (event.touches.length !== 2) return;
+      const [a, b] = event.touches;
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (pinch) {
+        this.zoom = Math.max(0.28, Math.min(7, this.zoom * (distance / pinch)));
+      }
+      pinch = distance;
+    });
+    canvas.addEventListener("touchend", () => {
+      pinch = 0;
+    });
+  }
+
+  /** 命中测试：把点击位置换算回节点 */
+  pick(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const label = this.labelHits?.find(b => x>=b.x && x<=b.x+b.w && y>=b.y && y<=b.y+b.h);
+    if (label) return label.node;
+    let best = null;
+    let bestDist = Infinity;
+    for (const node of this.nodes) {
+      const p = this.project(node);
+      const r = Math.max(15,this.screenRadius(node,p)*.7);
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d <= r && d < bestDist) {
+        best = node;
+        bestDist = d;
+      }
     }
     return best;
   }
-  bindPointer() {
-    const canvas=this.canvas;
-    const on=(name,fn)=>canvas.addEventListener(name,fn,{signal:this.events.signal,passive:false});
-    const gap=()=>{
-      const [a,b]=this.pointer.values();
-      return Math.hypot(a.x-b.x,a.y-b.y);
-    };
-    on("pointerdown",e=>{
-      if(e.button!==0)return;
-      this.motion=null;
-      const x=e.offsetX,y=e.offsetY;
-      this.pointer.set(e.pointerId,{x,y});
-      canvas.setPointerCapture(e.pointerId);
-      this.hover(null);
-      this.drag={n:this.pick(x,y),distance:0};
-      if(this.pointer.size>1){this.drag=null;this.pinch=gap();}
-    });
-    on("pointermove",e=>{
-      const x=e.offsetX,y=e.offsetY;
-      const p=this.pointer.get(e.pointerId);
-      if(!p) {
-        if(!this.pointer.size && e.pointerType!=="touch")this.hover(this.pick(x,y));
-        return;
-      }
-      this.pointer.set(e.pointerId,{x,y});
-      if(this.pointer.size===2){
-        const next=gap();
-        const [a,b]=this.pointer.values();
-        if(this.pinch>0)this.scale(next/this.pinch,(a.x+b.x)/2,(a.y+b.y)/2);
-        this.pinch=next;
-        return;
-      }
-      if(!this.drag)return;
-      const dx=x-p.x,dy=y-p.y;
-      this.drag.distance+=Math.abs(dx)+Math.abs(dy);
-      if(this.drag.distance<=4)return;
-      const n=this.drag.n;
-      if(n) {
-        const g=n.group;
-        if(n===g.root) {g.x+=dx/this.zoom;g.y+=dy/this.zoom;}
-        else {
-          n.u+=(dx*this.cos/g.rx+dy*this.sin/g.ry)/this.zoom;
-          n.v+=(dy*this.cos/g.ry-dx*this.sin/g.rx)/this.zoom;
-        }
-        this.displaced=true;
-      } else if(e.shiftKey||this.zoom!==1||this.selected) {
-        this.panX+=dx;this.panY+=dy;
-      } else this.turn+=dx*.004+dy*.002;
-      this.invalidate();
-    });
-    const end=e=>{
-      if(!this.pointer.delete(e.pointerId))return;
-      if(this.drag && e.type==="pointerup" && this.drag.distance<=4) {
-        const id=this.drag.n?.id;
-        this.select(this.selected===id?null:id);
-      }
-      this.drag=null;
-      this.invalidate();
-    };
-    for(const type of ["pointerup","pointercancel","lostpointercapture"])on(type,end);
-    on("pointerleave",()=>this.hover(null));
-    on("wheel",e=>{
-      e.preventDefault();
-      this.scale(Math.exp(-clamp(e.deltaY,-150,150)*.0017),e.offsetX,e.offsetY);
-    });
-    on("dblclick",()=>this.reset());
+
+  /** 选中节点时给外部一句话描述 */
+  describe(id) {
+    const node = this.nodes.find((n) => n.id === id);
+    if (!node) return "";
+    const total = this.nodes.reduce((s, n) => s + n.weight, 0) || 1;
+    const pct = Math.round((node.weight / total) * 100);
+    const kindLabel = { genre: "类型", country: "国家/地区", decade: "年代" }[node.kind] || "";
+    return `${kindLabel} · ${node.label} · 出现 ${node.count} 部 · 权重占比 ${pct}%`;
   }
-  destroy(){this.stop();this.observer.disconnect();this.events.abort();}
+
+  /** 与某个节点相连、按权重排序的邻居（侧栏用） */
+  neighborsOf(id, limit = 6) {
+    const out = [];
+    for (const edge of this.edges) {
+      if (edge.source !== id && edge.target !== id) continue;
+      const otherId = edge.source === id ? edge.target : edge.source;
+      const node = this.nodes.find((n) => n.id === otherId);
+      if (!node) continue;
+      out.push({ id: otherId, label: node.label, kind: node.kind, weight: edge.weight });
+    }
+    return out.sort((a, b) => b.weight - a.weight).slice(0, limit);
+  }
+
+  destroy() {
+    this.stop();
+    this._resizeObserver.disconnect();
+  }
 }

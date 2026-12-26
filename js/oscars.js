@@ -1,4 +1,3 @@
-import {layout,skyline} from "./oscar-map.js";
 import data from "./oscars-data.js";
 import { escapeHtml as esc } from "./util.js";
 import { img } from "./tmdb.js";
@@ -34,226 +33,252 @@ function filmList(edition,seen) {
             <small>第 ${level} 关 · ${item.year}</small>
           </button>
           <button type="button" class="os-mark" ${done?'data-open="'+item.key+'"':'data-mark="'+item.key+'"'}
-            aria-label="${esc(item.title)}，${done?"票根已盖章，查看详情":"标记看过"}">${done?"✓ 票根已盖章":"标记看过"}</button>
+            aria-label="${esc(item.title)}，${done?"已看，查看详情":"标记看过"}">${done?"✓ 已看":"标记看过"}</button>
         </article>`;
       }).join("")}</div>`;
 }
 
-const trophy = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v5c0 4-2 7-6 7s-6-3-6-7V3Zm0 2H2c0 5 1 7 6 7m10-7h4c0 5-1 7-6 7m-4 3v5m-5 1h10"/></svg>';
-const ticket = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4Z M15 5v2m0 4v2m0 4v2"/></svg>';
-const stamp = `<svg class="os-seal" viewBox="0 0 80 80" aria-hidden="true">
-  <circle cx="40" cy="40" r="37" stroke-width="3"/><circle cx="40" cy="40" r="32"/>
-  <path d="M12 26H68M12 54H68M30 17h20M30 63h20" stroke-width="2"/>
-  <text x="40" y="48" text-anchor="middle">已看</text>
-</svg>`;
+const statue = new URL("./statuette.webp",import.meta.url).href;
+const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
+const scissors = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3.2"/><circle cx="6" cy="18" r="3.2"/><path d="M8 8l13 12M8 16 21 4"/></svg>';
+const check = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg>';
+const listIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6v6H3zm12 0h6v6h-6zM3 15h6v5H3zm12 0h6v5h-6z"/></svg>';
 
-// 两种尺寸共用同一张票，编号与电影关卡绑定。留出原片名和年份的空间给大票。
-function ticketPrint(film, done, large = false) {
-  const {item,level,winner,number} = film;
-  const title = item.title.replace(/（[a-zA-Z].*）$/, "");
-  const serial = String(level).padStart(3,"0");
-  const titleSize = title.length > 8 ? "long" : title.length > 5 ? "medium" : "short";
-  return `<span class="os-ticket" aria-hidden="true">
-    <span class="os-print">
-      <span class="os-mast">CINELOG</span>
-      ${large ? `<span class="os-category">第 ${number} 届 · ${winner?"最佳影片":"最佳影片提名"}</span>` : ""}
-      <span class="os-still">
-        <span class="os-monogram">CL</span>
-        <img src="${esc(img.poster(item.poster,large?"w342":"w154"))}" alt="" decoding="async" loading="lazy" />
-      </span>
-      <span class="os-caption">
-        <span class="os-film-name ${titleSize}">${esc(title)}</span>
-        ${large ? `<span class="os-original${item.original.length>48?" long":""}">${esc(item.original)}</span>` : ""}
-      </span>
-      ${large ? `<span class="os-imprint"><span>${item.year}</span><i></i>影迹典藏<i></i><span>第 ${level} 关</span></span>` : ""}
-    </span>
-    <span class="os-stub"><span class="os-serial"><i>Nº</i>${serial}</span><span class="os-bars"></span></span>
-    ${done?stamp:""}
-  </span>`;
-}
-
-function awards(counts) {
-  const cups = editions.map((e,i) => counts[i] === e.films.length ?
-    `<button type="button" data-go="${i}" aria-label="回看第 ${e.number} 届，${e.year} 年">
-      ${trophy}<strong>第 ${e.number} 届</strong><small>${e.year} · ${counts[i]} 张票根</small>
-    </button>` : "").join("");
-  return cups || "<p>看完同一届所有最佳影片提名片（含获奖片），即可获得这一届的奖杯。</p>";
-}
-
-let night;
-function gameBoard(edition,seen,selected,small,compact) {
-  const {points,links,width,height} = layout(edition.films.length,small);
-  const path = links.map((d,i)=>{
-    const gold = seen.has(edition.films[i].item.key) && seen.has(edition.films[i+1].item.key);
-    return `<path d="${d}" class="${gold?"lit":""}"/>`;
-  }).join("");
-  const nodes = edition.films.map((film,i)=>{
-    const {level,item}=film;
-    const {x,y}=points[i];
-    const done=seen.has(item.key);
-    const focus=selected.item.key===item.key;
-    return `<button type="button" class="os-node ${done?"os-done":""}" data-level="${item.key}"
-      aria-pressed="${focus}" ${compact?'aria-haspopup="dialog"':""}
-      aria-label="第${level}关，${esc(item.title)}，${done?"票根已盖章":"未看"}"
-      style="left:${100*x/width}%;top:${100*y/height}%">
-      ${ticketPrint(film,done)}
-    </button>`;
-  }).join("");
-  night ??= skyline();
-  return `<div class="os-game">
-    <div class="os-map" style="--map-height:${height}px" role="group" aria-label="选择关卡">
-      ${night}
-      <svg class="os-route" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">${path}</svg>
-      ${nodes}
-    </div>
-    ${mission(selected,seen.has(selected.item.key),compact)}
+function strip(edition,seen,active) {
+  return `<div class="os-strip" role="group" aria-label="本届作品">
+    ${edition.films.map(({item,level})=>{
+      const done=seen.has(item.key);
+      return `<button type="button" class="os-node${done?" os-done":""}" data-level="${item.key}"
+        title="${esc(item.title)}" aria-pressed="${item.key===active}"
+        aria-label="第 ${level} 关，${esc(item.title)}，${done?"已看":"未看"}">
+        <span>${esc(item.title)}</span>
+        <img alt="" loading="lazy" decoding="async" src="${esc(img.poster(item.poster,"w154"))}">
+        ${done?check:""}
+      </button>`;
+    }).join("")}
   </div>`;
 }
 
-function mission(film,done,compact) {
-  const {item,level}=film;
-  const tag=compact?"dialog":"article";
-  return `<${tag} class="os-mission" aria-label="第 ${level} 关，${esc(item.title)}，${esc(item.original)}，${item.year}，${film.winner?"最佳影片":"最佳影片提名"}，${done?"已盖章":"未看"}">
-    ${compact?'<button type="button" class="os-back" aria-label="关闭票根" autofocus>×</button>':""}
-    <button type="button" class="os-cover${done?" os-done":""}" data-open="${item.key}" aria-label="查看${esc(item.title)}详情">
-      ${ticketPrint(film,done,true)}
-    </button>
-    <div class="os-actions">
-      ${done?'<span class="os-checked">✓ 已盖章</span>':`<button type="button" class="os-mark" data-mark="${item.key}">标记看过</button>`}
-      <button type="button" data-open="${item.key}">详情</button>
+function ticketPrint(film,done,tear,next,finished) {
+  const {item,level,winner}=film;
+  const title=item.title.replace(/（[a-zA-Z].*）$/, "");
+  const serial=String(level).padStart(3,"0");
+  const action = !done ? `<button type="button" class="os-primary" data-mark="${item.key}">${scissors}看过，撕票</button>`
+    : finished ? `<button type="button" class="os-primary" data-cabinet>查看金像</button>`
+    : `<button type="button" class="os-primary" data-level="${next.item.key}">下一部 ${arrow}</button>`;
+  return `<article class="os-stage${done?' is-torn':''}${tear?' is-tearing':''}" aria-label="第 ${level} 关">
+    <img class="os-glow" src="${esc(img.poster(item.poster))}" alt="">
+    <div class="os-ticket">
+      <div class="os-main">
+        <button type="button" class="os-cover" data-open="${item.key}" aria-label="查看${esc(item.title)}详情">
+          <span>№ ${serial}</span><img src="${esc(img.poster(item.poster))}" alt="" decoding="async">
+        </button>
+        <div class="os-copy">
+          <div class="os-meta"><span>${winner?"最佳影片":"最佳影片提名"}</span><span>${item.year}</span></div>
+          <div class="os-caption" aria-live="polite">
+            <h2 class="${title.length>8?"long":title.length>5?"medium":""}">${esc(title)}</h2>
+            <p class="os-original">${esc(item.original)}</p>
+          </div>
+          <div class="os-number"><span>NO. ${serial}</span>${done?`<span class="os-watched">${check} 已看</span>`:""}</div>
+          <div class="os-actions">${action}<button type="button" data-open="${item.key}">详情</button></div>
+        </div>
+      </div>
+      ${!done||tear?`<div class="os-stub" aria-hidden="true"><span>ADMIT ONE</span><i></i></div>`:""}
     </div>
-  </${tag}>`;
+  </article>`;
 }
 
-const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
-export function mountChallenge(root, store, toast) {
-  let selected = null;
-  let viewer, focus;
-  let previous;
-  let list = false;
-  let cabinet = false;
-  const media = globalThis.matchMedia?.("(max-width: 600px)") || {matches:false};
-  const compact = globalThis.matchMedia?.("(max-width: 960px)") || {matches:false};
-  media.addEventListener?.("change", () => { if (!root.hidden) render(); });
-  compact.addEventListener?.("change", () => { if (!root.hidden) render(); });
-  let last = "", lastKey = "";
-  const choose = i => {
-    cabinet = false;
-    focus = null;
-    selected = Math.max(0, Math.min(editions.length - 1, i));
-    render();
-    root.querySelector(".os-controls").scrollIntoView({block:"nearest"});
-  };
-  function render() {
-    if (viewer !== store.ns) { viewer = store.ns; selected = null; focus = null; previous = null; list = false; cabinet = false; last = ""; }
-    const {seen,next,counts,complete} = progress(store.all());
-    // 从影片详情里标记看过，也要推进地图并展示本届奖杯。
-    const earned = previous && seen.size === previous.size+1
-      ? [...seen].find(key=>!previous.has(key)) : null;
-    previous = seen;
-    if (earned && earned === focus) focus = null;
-    // 在详情中集齐最后一张时，保留当前届次供用户领取奖杯。
-    if (earned && selected == null && root.hidden !== true) {
-      const i = editions.findIndex(e => e.number === byKey.get(earned).number);
-      if (counts[i] === editions[i].films.length) selected = i;
+// 金像归属只取决于已看记录，切换账号和撤销标记时自动同步。
+function cabinet(index,counts,complete,origin) {
+  const collected=editions.map((e,i)=>i).filter(i=>counts[i]===editions[i].films.length);
+  const unlocked=collected.includes(index);
+  const lineup=collected.includes(origin)?collected:[origin,...collected];
+  const e=editions[index];
+  return `<dialog id="os-awards" aria-label="金像收藏">
+    <div class="os-room">
+      <header><h2>奖杯柜 <small>${complete} / ${editions.length}</small></h2>
+        <button type="button" data-exit aria-label="关闭奖杯柜" autofocus>×</button></header>
+      <div class="os-display">
+        <div class="os-sculpture" data-year="${e.year}">
+          <img src="${statue}" alt="立在黑色底座上的金色电影奖像">
+        </div>
+        <span class="os-turn" hidden>左右拖动旋转</span>
+      </div>
+      <div class="os-inscription">
+        <div>${unlocked?"已收藏":"金像预览"}　/　${e.year}</div>
+        <h3>第 ${e.number} 届奥斯卡</h3>
+        <p>最佳影片《${esc(e.films[0].item.title)}》</p>
+        <button type="button" data-go="${index}">${unlocked?`回看本届 ${counts[index]} 部作品`:`还差 ${e.films.length-counts[index]} 部，继续收集`} ${arrow}</button>
+      </div>
+      ${lineup.length>1?`<div class="os-shelf" role="group" aria-label="切换收藏">
+        ${lineup.map(i=>`<button type="button" data-statue="${i}" aria-pressed="${index===i}" aria-label="第 ${editions[i].number} 届，${editions[i].year} 年${collected.includes(i)?"，已收藏":"，未解锁"}" ${collected.includes(i)?"":"class=\"os-locked\""}>
+          <img src="${statue}" alt="">${editions[i].year}
+        </button>`).join("")}
+      </div>`:""}
+    </div>
+  </dialog>`;
+}
+
+async function illuminate(dialog) {
+  const holder=dialog.querySelector(".os-sculpture");
+  try {
+    const {showStatue}=await import("./statuette.js");
+    if (dialog.open && dialog.isConnected && showStatue(holder,holder.dataset.year)) {
+      dialog.querySelector(".os-turn").hidden=false;
     }
-    const current = next ? editions.findIndex(e => e.number === next.number) : 0;
-    const index = selected ?? current;
-    const signature = [index,list,cabinet,media.matches,compact.matches].join(":")+":"+[...seen].sort().join(",");
-    const edition = editions[index];
-    const finished = counts[index] === edition.films.length;
-    const film = edition.films.find(f=>f.item.key===focus) ||
-      edition.films.find(f=>!seen.has(f.item.key)) || edition.films[0];
-    // 只切换选中票时，保留原地图和已加载的小海报。
-    if (last === signature) {
-      if (list || lastKey === film.item.key) return;
-      for (const node of root.querySelectorAll(".os-node")) {
-        node.setAttribute("aria-pressed",String(node.dataset.level === film.item.key));
+  } catch { /* 低性能设备保留同一模型的静态渲染。 */ }
+}
+
+export function mountChallenge(root,store,toast) {
+  let viewer, previous, selected=null, focus=null, list=false, last="", lastKey="";
+  let ceremonyTimer;
+  const choose=i=>{
+    selected=Math.max(0,Math.min(editions.length-1,i));
+    focus=null;
+    render();
+    root.querySelector("select").focus({preventScroll:true});
+    root.scrollIntoView({block:"nearest"});
+  };
+  function showCabinet(index,origin=index,preferCollected=false) {
+    const {counts,complete}=progress(store.all());
+    if(preferCollected && complete && counts[index]!==editions[index].films.length){
+      index=editions.findIndex((e,i)=>counts[i]===e.films.length);
+    }
+    const slot=root.querySelector(".os-cabinet");
+    slot.innerHTML=cabinet(index,counts,complete,origin);
+    const dialog=slot.querySelector("dialog");
+    dialog.dataset.origin=origin;
+    dialog.showModal();
+    dialog.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"center"});
+    illuminate(dialog);
+  }
+  function render(){
+    if(viewer!==store.ns){
+      clearTimeout(ceremonyTimer);
+      viewer=store.ns;selected=null;focus=null;previous=null;list=false;last="";lastKey="";
+    }
+    const {seen,next,counts,complete}=progress(store.all());
+    const earned=previous && seen.size===previous.size+1?[...seen].find(k=>!previous.has(k)):null;
+    previous=seen;
+    const current=next?editions.findIndex(e=>e.number===next.number):0;
+    if(earned && lastKey===earned && !list){
+      selected=editions.findIndex(e=>e.number===byKey.get(earned).number);
+      focus=earned;
+    }
+    const index=selected??current;
+    const edition=editions[index];
+    const total=edition.films.length;
+    const finished=counts[index]===total;
+    const pending=edition.films.find(f=>!seen.has(f.item.key));
+    const film=edition.films.find(f=>f.item.key===focus)||pending||edition.films[0];
+    const key=film.item.key;
+    const signature=[index,list,...seen].join(":");
+    const done=seen.has(key);
+    if(last===signature){
+      if(list||lastKey===key)return;
+      for(const node of root.querySelectorAll(".os-node")){
+        node.setAttribute("aria-pressed",String(node.dataset.level===key));
       }
-      root.querySelector(".os-mission").outerHTML = mission(film,seen.has(film.item.key),compact.matches);
-      lastKey = film.item.key;
+      root.querySelector(".os-stage").outerHTML=ticketPrint(film,done,false,pending,finished);
+      lastKey=key;
       return;
     }
-    const options = editions.map((e,i) =>
-      `<option value="${i}" ${i===index?"selected":""}>${counts[i]===e.films.length?"✓ ":""}第 ${e.number} 届 · ${e.year}${i===index?"":"　"+counts[i]+"/"+e.films.length}</option>`
-    ).join("");
-    root.innerHTML = `
-      <header class="os-head">
-        <div>
-          <div class="os-kicker">奥斯卡最佳影片　 /　${editions.length} 届</div>
-          <h1>光影票根</h1>
-        </div>
-        <div class="os-score">
-          <div class="os-meter"><strong>${ticket} ${counts[index]} <small>/ ${edition.films.length} 张</small></strong>
-            <button type="button" data-cabinet aria-expanded="${cabinet}" aria-controls="os-awards">${trophy} 奖杯柜 · ${complete}</button>
-          </div>
-          <progress max="${edition.films.length}" value="${counts[index]}" aria-label="第 ${edition.number} 届票根进度"></progress>
-          <div class="os-total">历届 ${seen.size} / ${films.length} 张　·　${finished?"本届已集齐":"本届还差 "+(edition.films.length-counts[index])+" 张"}</div>
-        </div>
-      </header>
-      <div id="os-awards" role="region" aria-label="我的奖杯柜" ${cabinet?"":"hidden"}>${cabinet?awards(counts):""}</div>
+    clearTimeout(ceremonyTimer);
+    const tearing=earned===key && lastKey===key && !list;
+    const scroll=root.querySelector(".os-strip")?.scrollLeft||0;
+    const options=editions.map((e,i)=>`<option value="${i}" ${i===index?"selected":""}>${i===index?"":counts[i]===e.films.length?"✓ ":""}第 ${e.number} 届 · ${e.year}${i===index?"":"　"+counts[i]+"/"+e.films.length}</option>`).join("");
+    root.innerHTML=`<header class="os-head">
+      <div class="os-heading"><h1>光影票根</h1><span>奥斯卡最佳影片</span></div>
       <div class="os-controls">
-        <button type="button" aria-label="更新一届" data-go="${index-1}" ${index===0?"disabled":""}>${chevron}</button>
+        <button type="button" aria-label="更新一届" data-go="${index-1}" ${index===0?"disabled":""}>${arrow}</button>
         <select aria-label="选择颁奖届次">${options}</select>
-        <button type="button" aria-label="更早一届" data-go="${index+1}" ${index===editions.length-1?"disabled":""}>${chevron}</button>
-        <button type="button" data-mode>${list?"关卡地图":"切换片单"}</button>
+        <button type="button" aria-label="更早一届" data-go="${index+1}" ${index===editions.length-1?"disabled":""}>${arrow}</button>
       </div>
-      ${finished ? `<div class="os-win${earned?" os-awarded":""}" role="status">${trophy}<strong>${next?"第 "+edition.number+" 届已集齐 · 获得年度奖杯":"全部通关 · 观影大满贯"}</strong>
-        ${next?`<button type="button" data-go="${current}">继续第 ${next.level} 关 →</button>`:""}</div>` : ""}
-      ${list ? filmList(edition,seen) : gameBoard(edition,seen,film,media.matches,compact.matches)}
-      <div class="os-end">
-        <span>标记「看过」给票根盖章，集齐一届赢得奖杯。进度与片库同步。</span>
-        ${index < editions.length-1 ? `<button type="button" data-go="${index+1}">前往第 ${edition.number-1} 届　→</button>` : ""}
-      </div>`;
-    last = signature;
-    lastKey = film.item.key;
-    if (earned) root.querySelector('[data-level="'+earned+'"]')?.classList.add("os-earned");
+      <button type="button" data-cabinet class="os-prize" aria-haspopup="dialog">
+        <img src="${statue}" alt="">奖杯柜 · ${complete}
+      </button>
+    </header>
+    <div class="os-cabinet"></div>
+    ${list?"":ticketPrint(film,done,tearing,pending,finished)}
+    <div class="os-line">
+      <div class="os-meter">
+        <strong>本届 ${counts[index]} / ${total}</strong>
+        <progress max="${total}" value="${counts[index]}" aria-label="第 ${edition.number} 届观影进度"></progress>
+        <span>${finished?"已集齐":"还差 "+(total-counts[index])+" 部"}</span>
+      </div>
+      <button type="button" data-mode>${list?"返回票根":listIcon+"片单"}</button>
+    </div>
+    ${finished?`<div class="os-win" role="status">
+      <button type="button" data-cabinet><img src="${statue}" alt="">第 ${edition.number} 届已集齐 · ${next?"查看金像":"观影大满贯"}</button>
+      ${next?`<button type="button" data-go="${current}">继续第 ${next.level} 关 →</button>`:""}
+    </div>`:""}
+    ${list?filmList(edition,seen):strip(edition,seen,key)}
+    <div class="os-end"><span>历届已看 ${seen.size} / ${films.length} 部</span>
+      ${index<editions.length-1?`<button type="button" data-go="${index+1}">前往第 ${editions[index+1].number} 届 →</button>`:""}
+    </div>`;
+    last=signature;
+    lastKey=key;
+    const bar=root.querySelector(".os-strip");
+    if(bar)bar.scrollLeft=scroll;
+    if(!list && !tearing)reveal();
   }
-  root.addEventListener("error", e => {
-    if (e.target.tagName === "IMG") e.target.style.visibility = "hidden";
+  function reveal(){
+    const node=root.querySelector(".os-node[aria-pressed=true]");
+    const bar=node?.parentElement;
+    if(!bar)return;
+    const x=node.offsetLeft;
+    if(x<bar.scrollLeft||x+node.offsetWidth>bar.scrollLeft+bar.clientWidth)
+      bar.scrollLeft=x-(bar.clientWidth-node.offsetWidth)/2;
+  }
+  root.addEventListener("error",e=>{
+    if(e.target.tagName==="IMG")e.target.style.visibility="hidden";
   },true);
-  root.addEventListener("change", e => {
-    if (e.target.matches("select")) {
-      choose(Number(e.target.value));
-      root.querySelector("select").focus({preventScroll:true});
-    }
+  root.addEventListener("change",e=>{
+    if(e.target.matches("select"))choose(Number(e.target.value));
   });
-  root.addEventListener("click", e => {
-    const button = e.target.closest("button");
-    const dialog = e.target.closest("dialog.os-mission");
-    if (dialog?.open && (button || e.target===dialog)) dialog.close();
-    if (!button || button.disabled) return;
-    if (button.dataset.mark && e.detail > 1) return;
-    if (button.dataset.cabinet !== undefined) {
-      cabinet = !cabinet;
-      render();
-      root.querySelector("[data-cabinet]").focus({preventScroll:true});
-    } else if (button.hasAttribute("data-mode")) {
-      list = !list;
-      render();
+  root.addEventListener("click",e=>{
+    clearTimeout(ceremonyTimer);
+    const button=e.target.closest("button");
+    if(e.target.tagName==="DIALOG"){e.target.close();return;}
+    if(!button||button.disabled)return;
+    const d=button.dataset;
+    if(d.exit!==undefined){
+      button.closest("dialog").close();
+    }else if(d.statue!==undefined){
+      const dialog=button.closest("dialog");
+      const origin=Number(dialog.dataset.origin);
+      dialog.close();
+      showCabinet(Number(d.statue),origin);
+    }else if(d.cabinet!==undefined){
+      const index=editions.findIndex(e=>e.number===byKey.get(lastKey).number);
+      showCabinet(index,index,true);
+    }else if(button.hasAttribute("data-mode")){
+      list=!list;render();
       root.querySelector("[data-mode]").focus({preventScroll:true});
-    } else if (button.dataset.level) {
-      selected = editions.findIndex(ed => ed.number === byKey.get(button.dataset.level).number);
-      focus = button.dataset.level;
+    }else if(d.level){
+      selected=editions.findIndex(e=>e.number===byKey.get(d.level).number);
+      focus=d.level;
       render();
+      reveal();
       root.querySelector(".os-node[aria-pressed=true]").focus({preventScroll:true});
-      if (compact.matches) root.querySelector(".os-mission").showModal();
-    } else if (button.dataset.go !== undefined) {
-      choose(Number(button.dataset.go));
-      root.querySelector("select").focus({preventScroll:true});
-    } else if (button.dataset.mark) {
-      const film = byKey.get(button.dataset.mark);
-      if (!film || store.get(film.item.key)?.status === "watched") return;
-      const edition = editions.find(ed => ed.number === film.number);
-      const finished = edition.films.every(f => f===film || store.get(f.item.key)?.status === "watched");
-      selected = editions.indexOf(edition);
-      focus = null;
+    }else if(d.go!==undefined){
+      button.closest("dialog")?.close();
+      choose(Number(d.go));
+    }else if(d.mark){
+      const film=byKey.get(d.mark);
+      if(!film||e.detail>1||store.get(film.item.key)?.status==="watched")return;
+      const index=editions.findIndex(e=>e.number===film.number);
+      selected=index;
+      focus=film.item.key;
       store.toggle(film.item,"watched");
       render();
-      // 集齐时由本届奖杯横幅反馈。连续补标时，统一文案让 toast 合并计时。
-      if (!finished) toast("票根已盖章","ok");
-      if (finished) root.scrollIntoView({block:"start"});
-      else if (!list) root.querySelector(".os-node[aria-pressed=true]")?.focus({preventScroll:true});
+      const completed=editions[index].films.every(f=>store.get(f.item.key)?.status==="watched");
+      if(completed && root.ownerDocument){
+        ceremonyTimer=setTimeout(()=>{
+          if(!root.hidden && !root.ownerDocument.querySelector("dialog[open],.modal:not([hidden])"))showCabinet(index);
+        },list?0:850);
+      }else if(list)toast("已标记看过","ok");
+      if(!list)root.querySelector(".os-primary")?.focus({preventScroll:true});
     }
   });
   return render;

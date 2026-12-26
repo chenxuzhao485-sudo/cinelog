@@ -68,72 +68,86 @@ test("复用片库并隔离账号，防止再次标记时删除记录",()=>{
   delete globalThis.localStorage;
 });
 
-test("地图按关数折返，切换片单与地图、选择任意关卡、完成一届",async()=>{
-  const {layout}=await import("../js/oscar-map.js");
-  for (const e of editions) for (const mobile of [true,false]) {
-    const {points,links,width,height}=layout(e.films.length,mobile);
-    assert.equal(points.length,e.films.length);
-    assert.equal(links.length,e.films.length-1);
-    for (const {x,y} of points) assert(x>25 && x<width-25 && y>26 && y<height-40);
-  }
-  const handlers={};
-  const preview={};
-  const root={querySelector:s=>s===".os-mission"?preview:({focus(){},scrollIntoView(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v,scrollIntoView(){}};
-  const data=new Map();
-  const fake={ns:"x",all:()=>[...data.values()],get:k=>data.get(k),toggle:(item,status)=>data.set(item.key,{key:item.key,status})};
+function challengeFixture(entries=[]) {
+  const data=new Map(entries.map(e=>[e.key,e]));
+  const handlers={},preview={};
+  const dialog={dataset:{},showModal(){},querySelector:()=>null};
+  const slot={querySelector:()=>dialog};
+  const root={
+    querySelector(s){
+      if(s===".os-cabinet")return slot;
+      if(s===".os-stage")return preview;
+      return {focus(){},scrollIntoView(){}};
+    },
+    querySelectorAll:()=>[],
+    addEventListener:(k,v)=>handlers[k]=v,
+    scrollIntoView(){}
+  };
+  const fake={ns:"first",all:()=>[...data.values()],get:k=>data.get(k),toggle:(item,status)=>data.set(item.key,{key:item.key,status})};
   const render=mountChallenge(root,fake,()=>{});
-  const click=dataset=>handlers.click({target:{closest:()=>({dataset,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
+  const click=dataset=>handlers.click({target:{closest:()=>({dataset,closest:()=>null,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
   render();
-  assert(root.innerHTML.includes('os-map'));
-  assert.equal(root.innerHTML.match(/data-level=/g).length,10);
-  assert.equal(root.innerHTML.match(/class="os-ticket"/g).length,11); // 地图十张 + 选中大票
-  assert.equal(root.innerHTML.match(/class="os-seal"/g),null);
+  return {root,data,preview,click,slot,fake,render};
+}
+
+test("本届只展示一张主票，切换影片时保留片带，撕票后保留主票",()=>{
+  const {root,click,preview,render}=challengeFixture();
+  assert.equal(root.innerHTML.match(/class="os-ticket"/g).length,1);
+  assert.equal(root.innerHTML.match(/class="os-node/g).length,10);
+  assert.doesNotMatch(root.innerHTML,/CINELOG|盖章|os-seal/);
+  assert.match(root.innerHTML,/class="os-stub"/);
   assert.match(root.innerHTML,/class="os-original">One Battle After Another/);
   assert.match(root.innerHTML,/progress max="10" value="0"/);
-  click({cabinet:""});
-  assert.match(root.innerHTML,/即可获得这一届的奖杯/);
-  click({cabinet:""});
   const board=root.innerHTML;
   click({level:all[3].item.key});
   assert.equal(root.innerHTML,board);
   assert.match(preview.outerHTML,/class="os-original">Frankenstein/);
   assert(preview.outerHTML.includes('data-mark="'+all[3].item.key+'"'));
+  click({mark:all[3].item.key});
+  assert.match(root.innerHTML,/is-torn is-tearing/);
+  assert.match(root.innerHTML,/progress max="10" value="1"/);
+  render();
   click({mode:true});
-  assert(root.innerHTML.includes('os-grid'));
+  assert.match(root.innerHTML,/os-grid/);
   click({mode:true});
-  for (const f of editions[0].films) click({mark:f.item.key});
-  assert.equal(root.innerHTML.match(/class="os-seal"/g).length,11);
-  assert(root.innerHTML.includes('第 98 届已集齐'));
+  assert.match(root.innerHTML,/os-stage is-torn/);
+  assert.doesNotMatch(root.innerHTML,/os-stub|is-tearing/);
+});
+
+test("按届解锁金像、撤销和跨届继续",()=>{
+  const {root,data,click,slot,render}=challengeFixture();
+  click({cabinet:""});
+  assert.match(slot.innerHTML,/金像预览/);
+  assert.match(slot.innerHTML,/还差 10 部/);
+  for(const f of editions[0].films) click({mark:f.item.key});
+  assert.match(root.innerHTML,/第 98 届已集齐/);
   assert.match(root.innerHTML,/progress max="10" value="10"/);
   click({cabinet:""});
-  assert.match(root.innerHTML,/回看第 98 届，2026 年/);
+  assert.match(slot.innerHTML,/已收藏/);
+  assert.match(slot.innerHTML,/最佳影片《一战再战》/);
   assert.match(root.innerHTML,/奖杯柜 · 1/);
+  click({go:"1"});
+  click({cabinet:""});
+  assert.match(slot.innerHTML,/最佳影片《一战再战》/);
+  assert.match(slot.innerHTML,/第 97 届，2025 年，未解锁/);
   click({go:"0"});
-  assert.match(root.innerHTML,/aria-expanded="false" aria-controls="os-awards"/);
   data.delete(all[0].item.key);
   render();
   assert.doesNotMatch(root.innerHTML,/class="os-win/);
   assert.match(root.innerHTML,/奖杯柜 · 0/);
-  assert.match(root.innerHTML,/本届还差 1 张/);
+  assert.match(root.innerHTML,/还差 1 部/);
   click({go:"1"});
-  assert(root.innerHTML.includes('第 11 关'));
+  assert.match(root.innerHTML,/第 11 关/);
 });
 
-test("从详情补齐最后一部仍展示本届，切换账号后隐藏奖杯柜",()=>{
-  const handlers={};
-  const root={querySelector:()=>({focus(){},classList:{add(){}}}),querySelectorAll:()=>[],addEventListener:(k,v)=>handlers[k]=v};
-  const entries=all.slice(0,9).map(done);
-  const fake={ns:"first",all:()=>entries};
-  const render=mountChallenge(root,fake,()=>{});
-  render();
-  entries.push(done(all[9]));
+test("从详情补齐最后一部仍展示本届，切换账号后清空收藏",()=>{
+  const {root,data,fake,render}=challengeFixture(all.slice(0,9).map(done));
+  data.set(all[9].item.key,done(all[9]));
   render();
   assert.match(root.innerHTML,/第 98 届已集齐/);
-  handlers.click({target:{closest:()=>({dataset:{cabinet:""}})}});
-  assert.match(root.innerHTML,/回看第 98 届/);
   fake.ns="other";
-  entries.length=0;
+  data.clear();
   render();
   assert.match(root.innerHTML,/奖杯柜 · 0/);
-  assert.doesNotMatch(root.innerHTML,/回看第 98 届/);
+  assert.doesNotMatch(root.innerHTML,/已集齐|is-torn/);
 });

@@ -120,6 +120,23 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   assert.equal(created.quota.count,0);
   assert.ok(created.token);
   assert.deepEqual(requests,["GET","PATCH"],"注册写入成功后不应再下载整份 Gist");
+  requests.length=0;
+  await request({action:"pullPreferences",token:created.token});
+  assert.deepEqual(requests,["GET"]);
+  requests.length=0;
+  const pushed=await request({action:"pushPreferences",token:created.token,device:a.device,changes:Object.values(a.pending)});
+  assert.equal(pushed.records["movie:1"].direction,"reject");
+  assert.deepEqual(requests,["GET","PATCH"]);
+  files["cinelog-state.json"].content="{}";
+  assert.equal((await main({action:"pullPreferences",token:created.token})).statusCode,403);
+});
+test("偏好提交不能把缺少本次操作的服务端快照当作成功回执",async()=>{
+  const {a,io}=fixture();
+  a.set("theme.family","like");
+  const service=createPreferenceService({...io,patch:async files=>({
+    files:{[Object.keys(files)[0]]:{content:JSON.stringify({version:1,records:{}})}}
+  })});
+  await assert.rejects(service.push("test",a.device,Object.values(a.pending)),/未核实/);
 });
 test("写成功但回包丢失，离线恢复幂等重放，本次条件不持久化",async()=>{
   const {adapter,sync}=fixture();

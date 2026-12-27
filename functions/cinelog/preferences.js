@@ -54,8 +54,8 @@ function createPreferenceService({read,patch,readContent=content}) {
     queue=next.catch(()=>{});
     return next;
   }
-  async function snapshot(user,device) {
-    const gist=await read();
+  async function snapshot(user,device,updated) {
+    const gist=updated || await read(user);
     if (!gist?.files || gist.truncated) throw Error("无法完整核对偏好");
     const records={}, names=Object.keys(gist.files).filter(n=>n.startsWith(prefix(user)));
     let mine={};
@@ -86,8 +86,10 @@ function createPreferenceService({read,patch,readContent=content}) {
       write.push(r);
     }
     if (!write.length) return {records};
-    await patch({[prefix(user)+device+".json"]:{content:JSON.stringify({version:1,records:mine})}});
-    const after=await snapshot(user,device);
+    const name=prefix(user)+device+".json";
+    const updated=await patch({[name]:{content:JSON.stringify({version:1,records:mine})}});
+    // 直接核对 GitHub 返回的完整服务端快照。缺少回执时才单独回读。
+    const after=await snapshot(user,device,updated?.files?.[name] && !updated.truncated ? updated : null);
     if (write.some(r=>after.mine[r.key]?.opId!==r.opId)) throw Error("写入尚未核实，请重试");
     return {records:after.records};
   }

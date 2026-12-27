@@ -158,9 +158,13 @@ const GIST_FILE = "cinelog-state.json";
 
 let cachedGistId = process.env.GIST_ID || "";
 const preferenceService = require("./preferences.js").createPreferenceService({
-  read: () => {
+  read: async user => {
     if (!cachedGistId) throw Error("片库尚未初始化");
-    return ghFetch("/gists/" + cachedGistId);
+    const gist = await ghFetch("/gists/" + cachedGistId);
+    // 用同一份最新快照校验账号并读取偏好，避免额外下载整个 Gist。
+    if (!loadAccounts()[user] && !(await readDb(gist)).accounts[user])
+      throw Object.assign(Error("账号已注销"), {accountRemoved:true});
+    return gist;
   },
   patch: files => ghFetch("/gists/" + cachedGistId, {method:"PATCH",body:JSON.stringify({files})}),
 });
@@ -235,17 +239,17 @@ function normalizeSlice(raw) {
   return slice;
 }
 
-async function readDb() {
+async function readDb(snapshot) {
   if (!process.env.GH_TOKEN) throw new Error("服务端还没配置 GH_TOKEN");
   if (!cachedGistId) return emptyDb();
 
   // 同一个实例里 60 秒内的重复读取直接走内存：
   // 启动时 pull + push 常常连着来，每次都去 GitHub 拉一遍太慢
   const now = Date.now();
-  if (dbCache.value && now - dbCache.at < 60000) return dbCache.value;
+  if (!snapshot && dbCache.value && now - dbCache.at < 60000) return dbCache.value;
 
   try {
-    const gist = await ghFetch(`/gists/${cachedGistId}`);
+    const gist = snapshot || await ghFetch(`/gists/${cachedGistId}`);
     const file = gist?.files?.[GIST_FILE];
     if (!file) return emptyDb();
     let content = file.content || "";
@@ -255,7 +259,7 @@ async function readDb() {
     }
     if (!content.trim()) return emptyDb();
     const db = normalizeDb(JSON.parse(content));
-    dbCache = { value: db, at: now };
+    if (!snapshot) dbCache = { value: db, at: now };
     return db;
   } catch (err) {
     if (err.status === 404) return emptyDb();
@@ -887,12 +891,12 @@ exports.main = async (event) => {
       case "pushPreferences": {
         const auth=verifyToken(token);
         if (!auth.ok) return fail(401,"登录已过期，请重新登录");
-        if (!loadAccounts()[auth.user] && !(await readDb()).accounts[auth.user]) return fail(403,"账号已注销");
         try {
           const data=body.action==="pullPreferences" ? await preferenceService.pull(auth.user)
             : await preferenceService.push(auth.user,body.device,body.changes);
           return send(200,{ok:true,user:auth.user,...data});
         } catch (err) {
+          if (err.accountRemoved) return fail(403,"账号已注销");
           return err.status===400 ? fail(400,"偏好变更无效") : fail(503,"偏好同步未完成，请稍后重试");
         }
       }

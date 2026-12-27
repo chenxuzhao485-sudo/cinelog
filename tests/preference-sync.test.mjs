@@ -95,10 +95,21 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   process.env={...oldEnv,GIST_ID:"test",GH_TOKEN:"test",SESSION_SECRET:crypto.randomUUID(),ACCOUNTS:"alice:local,bobby:local"};
   t.after(()=>{process.env=oldEnv;});
   const requests=[];
+  let cancelled=0,failWrite=false;
   t.mock.method(globalThis,"fetch",async(url,init)=>{
     requests.push(init.method || "GET");
     assert.equal(url,"https://api.github.com/gists/test");
-    if(init.method==="PATCH") Object.assign(files,JSON.parse(init.body).files);
+    if(init.method==="PATCH"){
+      if(failWrite)return Response.json({message:"write refused"},{status:403});
+      const patch=JSON.parse(init.body).files;
+      Object.assign(files,patch);
+      if(patch["cinelog-state.json"]){
+        const response=Response.json({files});
+        response.text=async()=>{throw Error("large response timed out");};
+        response.body.cancel=async()=>{cancelled++;};
+        return response;
+      }
+    }
     return Response.json({files});
   });
   const {main}=require("../functions/cinelog/index.js");
@@ -120,6 +131,7 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   assert.equal(created.quota.count,0);
   assert.ok(created.token);
   assert.deepEqual(requests,["GET","PATCH"],"注册写入成功后不应再下载整份 Gist");
+    assert.equal(cancelled,1);
   requests.length=0;
   await request({action:"pullPreferences",token:created.token});
   assert.deepEqual(requests,["GET"]);
@@ -127,6 +139,13 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   const pushed=await request({action:"pushPreferences",token:created.token,device:a.device,changes:Object.values(a.pending)});
   assert.equal(pushed.records["movie:1"].direction,"reject");
   assert.deepEqual(requests,["GET","PATCH"]);
+    assert.equal(cancelled,1,"偏好写入必须检查完整回执");
+    const sync={action:"push",token:created.token,state:{items:{}}};
+    assert.equal((await request(sync)).ok,true);
+    assert.equal(cancelled,2);
+    failWrite=true;
+    assert.match((await request(sync)).error,/write refused/);
+    failWrite=false;
   files["cinelog-state.json"].content="{}";
   assert.equal((await main({action:"pullPreferences",token:created.token})).statusCode,403);
 });

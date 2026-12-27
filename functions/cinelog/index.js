@@ -181,8 +181,13 @@ function ghHeaders() {
   };
 }
 
-async function ghFetch(path, init = {}) {
+async function ghFetch(path, init = {}, { statusOnly = false } = {}) {
   const res = await fetch(`${GH_API}${path}`, { ...init, headers: ghHeaders(), signal: AbortSignal.timeout(12000) });
+  // 片库 PATCH 收到 200 即已写入，无需再下载所有用户的文件。偏好写入仍需完整回执。
+  if (statusOnly && res.status === 200) {
+    await res.body?.cancel().catch(() => {});
+    return;
+  }
   const text = await res.text();
   let json = null;
   try {
@@ -283,7 +288,7 @@ async function writeDb(db) {
     });
     cachedGistId = created.id;
   } else {
-    await ghFetch(`/gists/${cachedGistId}`, { method: "PATCH", body: JSON.stringify({ files: payload }) });
+    await ghFetch(`/gists/${cachedGistId}`, { method: "PATCH", body: JSON.stringify({ files: payload }) }, { statusOnly: true });
   }
   return cachedGistId;
 }

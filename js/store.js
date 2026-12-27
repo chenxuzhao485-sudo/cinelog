@@ -48,8 +48,10 @@ export function featuresOf(details) {
   if (!details) return null;
   return {
     genres: (details.genreIds || []).slice(0, 8),
-    keywords: (details.keywords || []).slice(0, 10).map((k) => k.id),
-    keywordNames: (details.keywords || []).slice(0, 10).map((k) => k.name),
+    keywords: (details.keywords || []).map(k => k.id),
+    keywordNames: (details.keywords || []).map(k => k.name ?? null),
+    keywordState: details.keywordState ?? (Array.isArray(details.keywords) ? "complete" : "list"),
+    ...(details.keywordsAt ? { keywordsAt: details.keywordsAt } : {}),
     people: (details.cast || []).slice(0, 10).map((p) => p.id),
     peopleNames: (details.cast || []).slice(0, 10).map((p) => p.name),
     director: [...new Set([...(details.creators || []), ...(details.crewDir || [])].map((p) => p.id))],
@@ -59,6 +61,45 @@ export function featuresOf(details) {
     platforms: (details.platforms || []).slice(0, 3),
     decade: details.year ? `${Math.floor(details.year / 10) * 10}s` : "",
   };
+}
+
+// 旧版回放只投影评分输入，不修改片库和缓存里的完整数据。
+export function legacyFeatures(f) {
+  if (!f || !(f.keywords?.length > 10)) return f;
+  return { ...f, keywords: f.keywords.slice(0, 10), keywordNames: f.keywordNames?.slice(0, 10) };
+}
+
+// 用户字段按原有时间戳合并。元数据另行比较，旧客户端或列表不能降级完整详情。
+export function mergeFeatures(old, next) {
+  if (!old || !next) return next || old;
+  const out = { ...old, ...next };
+  for (const [field, names] of [["genres"], ["people", "peopleNames"], ["director", "directorNames"],
+    ["countries"], ["platforms"], ["brands"]]) {
+    if (!next[field]?.length && old[field]?.length) {
+      out[field] = old[field];
+      if (names) out[names] = old[names];
+    }
+  }
+  if (!next.decade && old.decade) out.decade = old.decade;
+  const complete = f => f.keywordState === "complete";
+  const useNext = complete(next)
+    ? !complete(old) || (next.keywordsAt || 0) >= (old.keywordsAt || 0)
+    : !complete(old) && (!old.keywords?.length ||
+      (!next.keywordState && (next.keywords?.length || 0) > old.keywords.length));
+  const source = useNext ? next : old;
+  for (const key of ["keywords", "keywordNames", "keywordState", "keywordsAt"]) {
+    if (key in source) out[key] = source[key];
+    else delete out[key];
+  }
+  return out;
+}
+
+function mergeEntry(current, incoming) {
+  if (!current) return incoming;
+  const newer = incoming.updatedAt > current.updatedAt;
+  const winner = newer ? incoming : current;
+  winner.features = mergeFeatures(newer ? current.features : incoming.features, winner.features);
+  return winner;
 }
 
 export class Store {
@@ -145,7 +186,7 @@ export class Store {
       existing.updatedAt = Date.now();
       if (status === STATUS.watched && !existing.watchedAt) existing.watchedAt = Date.now();
       if (status !== STATUS.watched) existing.watchedAt = 0;
-      if (item.features && !existing.features) existing.features = item.features;
+      existing.features = mergeFeatures(existing.features, item.features);
       fillEntryGeo(existing, item);
       this.save();
       return existing;
@@ -186,13 +227,23 @@ export class Store {
     return entry;
   }
 
-  attachFeatures(key, features) {
+  // 只补当前标记的公开元数据。不能让迟到的结果变成新的用户操作或触发整库上传。
+  attachFeatures(key, features, expected = this.get(key)) {
     const entry = this.get(key);
-    if (!entry || entry.features || !features) return entry;
-    entry.features = features;
-    entry.updatedAt = Date.now();
-    this.save();
+    if (!entry || !features || !expected || entry.addedAt !== expected.addedAt) return entry;
+    entry.features = mergeFeatures(entry.features, features);
     return entry;
+  }
+
+  // 用户已点保存但当时只有列表信息。只更新本地同一条记录的公开字段；
+  // 不覆盖另一标签页的笔记、删除等操作，不触发 save/emit 或改变同步时钟。
+  persistFeatures(entry) {
+    if (!entry || this.get(entry.key) !== entry) return;
+    const snapshot = storage.get(this.lsKey(), null);
+    const saved = snapshot?.items?.[entry.key];
+    if (!saved || saved.addedAt !== entry.addedAt || saved.updatedAt !== entry.updatedAt) return;
+    saved.features = mergeFeatures(saved.features, entry.features);
+    storage.set(this.lsKey(), snapshot);
   }
 
   remove(key) {
@@ -280,7 +331,7 @@ export class Store {
     const before = Object.keys(this.state.items).length;
     for (const [key, entry] of Object.entries(incoming.items)) {
       const mine = this.state.items[key];
-      if (!mine || (entry.updatedAt || 0) > (mine.updatedAt || 0)) this.state.items[key] = entry;
+      this.state.items[key] = mergeEntry(mine, entry);
     }
     for (const [key, ts] of Object.entries(incoming.removed)) {
       if ((ts || 0) > (this.state.removed[key] || 0)) this.state.removed[key] = ts;
@@ -305,7 +356,7 @@ export class Store {
 
     for (const [key, entry] of Object.entries(localItems)) {
       const mine = this.state.items[key];
-      if (!mine || (entry.updatedAt || 0) > (mine.updatedAt || 0)) this.state.items[key] = entry;
+      this.state.items[key] = mergeEntry(mine, entry);
     }
     for (const [key, ts] of Object.entries(localRemoved)) {
       if ((ts || 0) > (this.state.removed[key] || 0)) this.state.removed[key] = ts;

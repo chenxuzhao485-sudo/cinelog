@@ -26,11 +26,10 @@ import {
   pickExploreGenres,
   topGenres,
 } from "./reco.js";
-import { featuresOf } from "./store.js";
+import { featuresOf, mergeFeatures, legacyFeatures } from "./store.js";
+import { DetailCache } from "./detail-cache.js";
 import { galaxyOf, isAnimeEntry } from "./kind.js";
 import { seenCount, seenRecently } from "./impressions.js";
-
-const DETAIL_TTL = 60 * 60 * 1000;
 
 /* 「最近刷到过的」要跨会话记住，否则每次刷新都从同一批高分开始，
  * 用户会反复看到同样那几部。软降权（池子不够时仍然能用），3 天后失效。 */
@@ -69,14 +68,16 @@ function jitter(score) {
 }
 
 export class FeedEngine {
-  constructor({ tmdb, store }) {
+  constructor({ tmdb, store, baseline = false }) {
     this.tmdb = tmdb;
     this.store = store;
     this.shown = new Set();
-    this.detailsCache = new Map(); // key -> {t, details}
+    this.details = new DetailCache(tmdb);
+    this.scoreFeatures = baseline ? legacyFeatures : f => f;
+    this.baseline = baseline;
     this.exploredGenres = new Set(); // 最近探索过的类型，避免连着推同一个
     this.allGenres = []; // 全量类型表，供探索选型
-    this.onDetails = null; // (key, details) => void，详情到手后通知外部回填
+    this.onDetails = null; // (key, details, card) => void，详情到手后通知外部回填
     this.tags = []; // 口味标签（权重方式，不做硬筛选）
     this.busy = false;
     this.kind = "all"; // all | movie | tv | anime
@@ -152,6 +153,8 @@ export class FeedEngine {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const cards = await this.fillOnce(limit, opts);
       if (cards.length) return cards;
+      // 放宽原曝光规则无法补出缺失的语义资料，避免连续请求四批。
+      if (this.policy?.book.filters.some(r=>["exclude","excludeKnown","require"].includes(r.direction))) break;
       if (this.busy) break; // 又被另一路占用了，交给上层重试
       this.relax = Math.min(3, (this.relax || 0) + 1);
     }
@@ -172,7 +175,11 @@ export class FeedEngine {
     try {
       // 分类完全没有正向记录时，借用全库偏好。
       // 负向画像需要跳过记录；影谱和种子片仍只用看过、想看。
-      const entries = this.store.all();
+      const entries = this.baseline
+        ? this.store.all().map(e => ({ ...e, features: this.scoreFeatures(e.features) }))
+        : this.store.all();
+      const ranker=this.baseline ? null : this.ranker;
+      if (ranker) ranker.prepare(entries);
       let taste = buildTaste(entries, { kind: this.kind });
       if (!taste.positive && this.kind !== "all") {
         const scopedDislike = taste.dislike;
@@ -185,6 +192,12 @@ export class FeedEngine {
         const tvId = {878:10765,14:10765,28:10759}[id];
         const key = String(this.kind === "tv" && tvId ? tvId : id);
         taste.genres.set(key, (taste.genres.get(key) || 0) + 3);
+      }
+      if (ranker) {
+        // 旧版负向向量含类型；试验只允许多片支持的具体负向语义。
+        taste.dislike.clear();
+        taste.negativeMass=0;
+        taste.semanticKeywords=ranker.recall(taste);
       }
       // 详情浏览只做本次会话的轻微加分，已有明确标记时以标记为准。
       const curiosity = new Set();
@@ -202,7 +215,17 @@ export class FeedEngine {
         this.collect(taste),
         this.buildExploreCards(taste, names, limit),
       ]);
-      const candidates = rawCandidates.filter(item => !seenRecently(item.key));
+      const unseen = rawCandidates.filter(item => !seenRecently(item.key));
+      const candidates = this.policy ? await this.policy.select(unseen,this.details,limit) : unseen;
+      const audience=ranker?.audience();
+      if (ranker) {
+        for (const c of exploreCards) {
+          const scored=ranker.score(c.item,audience);
+          c.reasons=scored.reasons;
+          c.score=.65*c.score+.35*scored.score;
+        }
+        exploreCards.sort((a,b)=>b.score-a.score);
+      }
       if (!candidates.length) return exploreCards.slice(0,limit).map(c => {
         this.shown.add(c.item.key);
         return {...c, explore:true};
@@ -214,7 +237,7 @@ export class FeedEngine {
       // 粗筛：类型相似度 + 质量，刷到过但没动作的扣分
       const coarse = candidates
         .map((item) => {
-          const base = lightScore(item, taste, profile);
+          const base = ranker ? ranker.score(item,audience) : lightScore(item, taste, profile);
           const adjustment = ((item.genreIds || []).some(id => curiosity.has(String(id))) ? 0.035 : 0)
             - Math.min(0.25, seenCount(item.key) * 0.08);
           return { item, ...base, adjustment, score: base.score + adjustment };
@@ -234,11 +257,11 @@ export class FeedEngine {
       if (quick) {
         // 快速模式：只用类型特征打分，不拉详情（详情在后台补）
         // 先降权「最近刷到过的」，再加一点抖动，避免每次进站都是同样几部
-        const fast = this.demoteRecent(this.cardsFromCoarse(coarse, taste, names)).map((c) => ({
+        const fast = this.demoteRecent(ranker ? coarse : this.cardsFromCoarse(coarse, taste, names)).map((c) => ({
           ...c,
           score: jitter(c.score ?? 0),
         }));
-        const quickPicked = diverseSelect(fast, { limit: mainCount, penalty: 0.2 });
+        const quickPicked = ranker ? ranker.choose(fast,mainCount) : diverseSelect(fast, { limit: mainCount, penalty: 0.2 });
         const merged = interleave(quickPicked, explorePicked);
         for (const card of merged) {
           this.shown.add(card.item.key);
@@ -250,32 +273,23 @@ export class FeedEngine {
             g: (c.item?.genreIds || []).join(","),
           }));
         }
-        this.prefetchDetails(quickPicked.map((c) => ({ type: c.item.type, id: c.item.id })));
+        // 沿用原主路预取预算。探索位只在实际进入视野、打开详情或标记时补。
+        this.hydrateCards(quickPicked);
         return merged;
       }
 
       // 精算：一次批量把详情全拿回来（原来逐个请求，十几个往返）
-      const missing = coarse.filter((entry) => !this.detailsCache.has(`${entry.item.type}:${entry.item.id}`));
-      if (missing.length) {
-        const fetched = await this.safe(
-          () => this.tmdb.detailsBatch(missing.map((e) => ({ type: e.item.type, id: e.item.id }))),
-          [],
-        );
-        const now = Date.now();
-        fetched.forEach((details, i) => {
-          if (!details) return;
-          this.detailsCache.set(`${missing[i].item.type}:${missing[i].item.id}`, { t: now, details });
-        });
-      }
+      const fetched = await this.details.load(coarse.map(e => e.item));
 
       const refined = coarse
-        .map((entry) => {
-          const hit = this.detailsCache.get(`${entry.item.type}:${entry.item.id}`);
-          if (!hit) return null;
-          const details = hit.details;
+        .map((entry, i) => {
+          const details = fetched[i];
+          if (!details || (this.policy && !this.policy.allows(entry.item,details))) return null;
+          if (ranker) return ranker.score(entry.item,audience,entry.adjustment,details);
           const features = featuresOf(details);
-          const scored = fullScore(features, { ...entry.item, ...details }, taste, profile);
-          const reasons = explain(features, taste, names, 3);
+          const input = this.scoreFeatures(features);
+          const scored = fullScore(input, { ...entry.item, ...details }, taste, profile);
+          const reasons = explain(input, taste, names, 3);
           return {
             item: { ...entry.item, ...details },
             details,
@@ -288,9 +302,10 @@ export class FeedEngine {
         .filter(Boolean);
 
       // 详情全挂了也不能给用户一个空页面：退回按类型打分
-      const basePool = refined.length ? refined : this.cardsFromCoarse(coarse, taste, names);
-      const pool = this.demoteRecent(basePool).map((c) => ({ ...c, score: jitter(c.score ?? 0) }));
-      const mainPicked = diverseSelect(pool, { limit: mainCount, penalty: 0.2 });
+      const basePool = refined.length ? refined : ranker ? coarse : this.cardsFromCoarse(coarse, taste, names);
+      const eligible = this.policy ? basePool.filter(c=>this.policy.allows(c.item,c.details || this.details.peek(c.item.key))) : basePool;
+      const pool = this.demoteRecent(eligible).map((c) => ({ ...c, score: jitter(c.score ?? 0) }));
+      const mainPicked = ranker ? ranker.choose(pool,mainCount) : diverseSelect(pool, { limit: mainCount, penalty: 0.2 });
       const picked = interleave(mainPicked, explorePicked);
       for (const card of picked) {
         this.shown.add(card.item.key);
@@ -302,17 +317,37 @@ export class FeedEngine {
   }
 
   /** 后台把详情补齐，下一批就能用上演员/关键词等特征 */
-  async prefetchDetails(list) {
-    const missing = list.filter((x) => !this.detailsCache.has(`${x.type}:${x.id}`));
-    if (!missing.length) return;
-    const fetched = await this.safe(() => this.tmdb.detailsBatch(missing), []);
-    const now = Date.now();
+  // 恢复的历史批次和探索位按实际曝光补全，避免一次拉取多批未读详情。
+  expose(card) {
+    if (card && (card.explore || card.restored) && !card.details) return this.hydrateCards([card]);
+  }
+
+  // 更新原卡片对象，覆盖尚未进 DOM 的预取队列，不改排序和曝光记录。
+  async hydrateCards(cards) {
+    const ns = this.store.ns;
+    const fetched = await this.details.load(cards.map(c => c.item));
+    if (this.store.ns !== ns) return;
     fetched.forEach((details, i) => {
-      if (!details) return;
-      const key = `${missing[i].type}:${missing[i].id}`;
-      this.detailsCache.set(key, { t: now, details });
-      this.onDetails?.(key, details);
+      const card = cards[i];
+      if (!details || details.key !== card.item.key) return;
+      card.details = details;
+      card.features = mergeFeatures(card.features, featuresOf(details));
+      card.item.features = card.features;
+      if (details.overview) card.item.overview = details.overview;
+      if (details.runtime) card.item.runtime = details.runtime;
+      this.onDetails?.(card.item.key, details, card);
     });
+  }
+
+  // 提前标记复用预取请求。账号切换或删除条目后不回写。
+  async completeEntry(entry) {
+    if (!entry || entry.key !== entry.type + ":" + entry.id) return;
+    const ns = this.store.ns;
+    const [details] = await this.details.load([entry]);
+    if (details && ns === this.store.ns) {
+      const saved = this.store.attachFeatures(entry.key, featuresOf(details), entry);
+      if (saved?.addedAt === entry.addedAt) this.store.persistFeatures(saved);
+    }
   }
 
   /** 探索位：挑几个你几乎没看过的类型，按质量+新鲜度挑片 */
@@ -381,6 +416,7 @@ export class FeedEngine {
 
     const profile = tasteVector(taste);
     const ranked = pool
+      .filter(item=>!this.policy || this.policy.allows(item,this.details.peek(item.key)))
       .map((item) => {
         const features = featuresOf({ genreIds: item.genreIds || [] });
         const scored = exploreScore(item, taste, profile);
@@ -419,15 +455,15 @@ export class FeedEngine {
   cardsFromCoarse(coarse, taste, names) {
     return coarse.map((entry) => {
       const item = entry.item;
-      const hit = this.detailsCache.get(item.key);
-      const details = hit && Date.now()-hit.t < DETAIL_TTL ? hit.details : null;
+      const details = this.details.peek(item.key);
       const features = featuresOf(details || item);
-      const scored = details ? fullScore(features, item, taste) : entry;
+      const input = this.scoreFeatures(features);
+      const scored = details ? fullScore(input, item, taste) : entry;
       return {
         item: { ...item, features },
         details,
         features,
-        reasons: explain(features, taste, names, 3),
+        reasons: explain(input, taste, names, 3),
         score: scored.score + (details ? entry.adjustment : 0),
         similarity: scored.similarity,
       };
@@ -435,11 +471,8 @@ export class FeedEngine {
   }
 
   async detailsOf(type, id) {
-    const key = `${type}:${id}`;
-    const hit = this.detailsCache.get(key);
-    if (hit && Date.now() - hit.t < DETAIL_TTL) return hit.details;
-    const details = await this.tmdb.details(type, id);
-    this.detailsCache.set(key, { t: Date.now(), details });
+    const [details] = await this.details.load([{ type, id }], true);
+    if (!details) throw new Error("详情暂时不可用，请稍后重试");
     return details;
   }
 
@@ -456,10 +489,20 @@ export class FeedEngine {
     const buckets = [];
 
     if (!taste.genres.size) {
+      // 新用户沿用趋势和两张发现页的预算，只替换查询条件。
+      const coldQuery=type=>{
+        if (!taste.semanticKeywords || (this.kind!=="all" && (this.kind==="anime"?"tv":this.kind)!==type)) return {};
+        const g=taste.coldGenre;
+        const genre=type==="tv" ? ({878:10765,14:10765,28:10759}[g]||g) : g;
+        if (taste.semanticKeywords.length && (type==="movie" || this.kind!=="all")) {
+          return {keyword:String(taste.semanticKeywords[0])};
+        }
+        return genre?{genreIds:[genre]}:{};
+      };
       const [trending, topMovie, topTv] = await Promise.all([
         this.safe(() => this.tmdb.quick("trending"), { items: [] }),
-        this.safe(() => this.tmdb.discover({ type: "movie", sort: "vote_average.desc" }), { items: [] }),
-        this.safe(() => this.tmdb.discover({ type: "tv", sort: "vote_average.desc" }), { items: [] }),
+        this.safe(() => this.tmdb.discover({ type: "movie", sort: "vote_average.desc", ...coldQuery("movie") }), { items: [] }),
+        this.safe(() => this.tmdb.discover({ type: "tv", sort: "vote_average.desc", ...coldQuery("tv") }), { items: [] }),
       ]);
       buckets.push(...trending.items, ...topMovie.items, ...topTv.items);
     } else {
@@ -492,8 +535,9 @@ export class FeedEngine {
         (taste.positive < 15 || e.rating >= 8 || e.favorite)
       ), taste.positive >= 15 ? 1 : 2);
       // 用一个单关键词查询替换一页，不额外增加 discover 调用。
-      const keywords = [...taste.keywords].filter(([id]) => /^\d+$/.test(id))
-        .sort((a,b) => b[1]-a[1]).slice(0,24);
+      const keywords = taste.semanticKeywords ? taste.semanticKeywords.map(id=>[String(id),1])
+        : [...taste.keywords].filter(([id]) => /^\d+$/.test(id))
+          .sort((a,b) => b[1]-a[1]).slice(0,24);
       if (keywords.length && discoverList.length > 1) {
         const turn = Number(cursor.keywordTurn) || 0;
         const keyword = keywords[turn % keywords.length][0];

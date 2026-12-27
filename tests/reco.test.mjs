@@ -155,8 +155,6 @@ test("BLEND 权重和为 1", () => {
   assert.ok(Math.abs(sum - 1) < 1e-9, `权重和为 ${sum}`);
 });
 
-console.log(`\n${passed} 通过, ${failed} 失败`);
-if (failed) process.exitCode = 1;
 
 /* ---------------- 探索机制 ---------------- */
 
@@ -199,3 +197,6 @@ test("exploreScore 对陌生类型的分数更高", () => {
   assert.ok(fresh.novelty > same.novelty, "陌生类型的新鲜度更高");
   assert.ok(fresh.score > same.score, "同质量下陌生类型的探索分更高");
 });
+
+console.log(`\n${passed} 通过, ${failed} 失败`);
+if (failed) process.exitCode = 1;

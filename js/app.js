@@ -31,6 +31,10 @@ import { enrichWithTmdb, queryTag, resolveToTmdb, uniqueAnime, distinctEntries }
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
+import { Preferences, FeedPolicy, choices } from "./preferences.js";
+import { syncPreferences } from "./preference-sync.js";
+import { openIntent, openPreferences } from "./preference-ui.js";
+import { semanticCache } from "./semantic-cache.js";
 
 const tmdb = new Tmdb("server", {
   transport: (path, params) => api.tmdb(path, params),
@@ -38,14 +42,83 @@ const tmdb = new Tmdb("server", {
 });
 
 const engine = new FeedEngine({ tmdb, store });
+let book=null;
+
+function allowedCard(card) {
+  return !engine.policy || engine.policy.allows(card.item,card.details || engine.details.peek(card.item.key),card);
+}
+
+function applyPreferences() {
+  exposureObserver?.disconnect();
+  feedGen++;
+  app.feed.cards=[];
+  app.feed.pending=[];
+  app.feed.loading=false;
+  engine.policy.results.clear();
+  clearFeedCache();
+  qs("#feedTrack").replaceChildren();
+  if (app.view==="library") renderLibrary();
+  if (app.view==="feed") refreshFeed(true,{force:true});
+}
+
+async function syncBook(current=book,initial=false) {
+  if (!current || current!==book || current.user!==api.getUser()) return;
+  const previous=current.ready;
+  const before=current.rows;
+  const filters=()=>JSON.stringify(current.filters.filter(r=>engine.ranker || ["exclude","excludeKnown","require","warn"].includes(r.direction))
+    .map(r=>[r.key,r.direction]).sort());
+  const oldFilters=filters();
+  const ok=await syncPreferences(current,api.preferenceTransport(current.user));
+  if (current!==book || current.user!==api.getUser()) return;
+  const status=qs("#intentSync");
+  if (status) status.textContent=current.status;
+  if (current.conflicts?.size) toast(current.status);
+  if (initial) return;
+  if (previous!==ok || oldFilters!==filters()) applyPreferences();
+  else if (Object.values(current.rows).some(r=>before[r.key]?.opId!==r.opId)) {
+    reconcileFeed();
+    if (app.view==="library") renderLibrary();
+    if (ok && !app.feed.cards.length && !app.feed.loading && app.view==="feed") refreshFeed(true);
+  }
+}
+
+function managePreferences() {
+  if (book) openPreferences(book,{apply:applyPreferences,sync:()=>syncBook(),ranking:Boolean(engine.ranker),
+    summary:()=>engine.policy.summary(),back:openSettings});
+}
+
+function decide(item,value) {
+  const data=engine.details.peek(item.key) || item;
+  const profile=value && /^(movie|tv):/.test(item.key) && data.key===data.type+":"+data.id &&
+    Number.isSafeInteger(data.id) && data.id>0 ? semanticCache.get(data) : null;
+  book.decide(item,value,profile);
+  if (value==="reject" || value==="dislike") reconcileFeed();
+  if (app.view==="library") renderLibrary();
+  if (app.view==="search") renderSearchGrid();
+}
+
+function gridEntry(key) {
+  const entry=store.get(key);
+  const decision=book?.intent(key)?.direction;
+  if (decision==="want" && entry?.status!=="watched") return {...entry,status:"wish"};
+  if (decision && entry?.status==="wish") return null;
+  return entry;
+}
 
 // 快速模式先出卡、详情后到：把简介补到已经渲染出来的卡片上
-engine.onDetails = (key, details) => {
-  if (!details?.overview) return;
-  const card = app.feed.cards.find((c) => c.item.key === key);
-  if (card) card.item.overview = details.overview;
+engine.onDetails = (key, details, card) => {
+  if (!app.feed.cards.includes(card)) return;
+  if (!allowedCard(card)) return reconcileFeed();
   const el = document.querySelector(`.feed-card[data-key="${key}"]`);
-  if (!el || el.querySelector(".feed-card__overview")) return;
+  if (!el) return;
+  const notice=el.querySelector("[data-notice]");
+  if (notice) notice.textContent=card.notice || "";
+  if (!details.overview) return;
+  const current = el.querySelector(".feed-card__overview");
+  if (current) {
+    if (current.textContent !== details.overview) current.textContent = details.overview;
+    return;
+  }
   const info = el.querySelector(".feed-card__info");
   if (!info) return;
   const p = document.createElement("p");
@@ -122,6 +195,21 @@ async function init() {
 /** 已登录：拉共享片库 → 进入主界面 */
 async function startShared() {
   useViewer(api.getUser());
+  const current=book=new Preferences(api.getUser());
+  engine.policy=new FeedPolicy(current);
+  engine.ranker=null;
+  // 无实验标记时连评分模块也不加载。实验模块不可用时保留原排序。
+  let trial;
+  try {
+    if (sessionStorage.getItem("cinelog.stage4:"+current.user)==="on") {
+      trial=import("./ranking.js").then(m=>{
+        if (book===current && m.experimentEnabled(current.user)) engine.ranker=new m.ExperimentalRanker(engine);
+      }).catch(()=>{});
+    }
+  } catch { /* 存储禁用时不参加实验 */ }
+  current.onEdit=debounce(()=>syncBook(current),650);
+  const ready=syncBook(current,true);
+  qs("#feedTrack").textContent="正在核对观影偏好…";
   engine.detailInterest = new Map();
   hideGate();
   updateRoleBadge();
@@ -165,6 +253,9 @@ async function startShared() {
     engine.preferences = await choose(user) || [];
     clearFeedCache();
   }
+  await ready;
+  if (trial) await trial;
+  if (book!==current || !api.getToken()) return;
   await bootData();
   syncing.catch(() => {});
 
@@ -207,7 +298,7 @@ async function bootData() {
     .finally(()=>{if(location.hash==="#/taste" && app.view!=="taste")setView("taste");});
 
   // 上次刷到的那一批：直接沿用，不要一进来就换成新的一批
-  const hadCache = paintCachedFeed();
+  const hadCache = !engine.ranker && paintCachedFeed();
 
   // 搜索页改成打开时再加载，启动时少发两个请求
   await Promise.all([hadCache ? Promise.resolve() : refreshFeed(true), renderLibrary(), genresReady]);
@@ -224,7 +315,7 @@ async function bootData() {
 }
 
 /* ---------- 刷片缓存（多级）：内存 → localStorage 多批 → 网络 ---------- */
-const feedKey = () => "cinelog.feed.v5:" + api.getUser() + ":" + engine.kind;
+const feedKey = () => (engine.ranker?"cinelog.feed.trial:":"cinelog.feed.v5:") + api.getUser() + ":" + engine.kind;
 const FEED_CACHE_BATCHES = 4; // 最多记住最近 4 批，约 32 张
 const FEED_CACHE_TTL = 24 * 3600 * 1000;
 
@@ -232,12 +323,12 @@ const FEED_CACHE_TTL = 24 * 3600 * 1000;
 let feedCacheMem = null;
 
 function readFeedCacheAll() {
-  if (feedCacheMem) return feedCacheMem;
+  if (feedCacheMem?.scope === feedKey() && Date.now() - feedCacheMem.at < FEED_CACHE_TTL) return feedCacheMem;
   try {
     const raw = JSON.parse(localStorage.getItem(feedKey()) || "null");
     if (!raw || !Array.isArray(raw.batches)) return null;
     if (Date.now() - (raw.at || 0) > FEED_CACHE_TTL) return null;
-    feedCacheMem = raw;
+    feedCacheMem = { ...raw, scope: feedKey() };
     return raw;
   } catch {
     return null;
@@ -245,6 +336,8 @@ function readFeedCacheAll() {
 }
 
 function writeFeedCache(next) {
+  // 内存队列保留完整卡片，磁盘只存列表，避免把演职员和关联片反复序列化。
+  next = { ...next, scope: feedKey(), pending: next.pending.map(batch => batch.map(slimCard)) };
   feedCacheMem = next;
   try {
     localStorage.setItem(feedKey(), JSON.stringify(next));
@@ -253,13 +346,14 @@ function writeFeedCache(next) {
   }
 }
 
+function slimCard(card) {
+  const { features, ...item } = card.item;
+  return { item, reasons: card.reasons || [], features: card.features || features || null, explore: card.explore };
+}
+
 function pushFeedCache(cards) {
   if (!cards?.length) return;
-  const slim = cards.map((card) => ({
-    item: card.item,
-    reasons: card.reasons || [],
-    features: card.features || null,
-  }));
+  const slim = cards.map(slimCard);
   const prev = readFeedCacheAll();
   const batches = [...(prev?.batches || []), slim].slice(-FEED_CACHE_BATCHES);
   writeFeedCache({ at: Date.now(), batches, pending: app.feed?.pending || prev?.pending || [] });
@@ -307,6 +401,7 @@ function watchCards(track) {
       if (!el.isConnected || app.view !== "feed" || document.hidden ||
           document.body.classList.contains("is-gated") || isModalOpen()) continue;
       const key = el.dataset.key;
+      engine.expose(app.feed.cards.find(c => c.item.key === key));
       noteSeen(key);
       engine.remember([{item:{key}}]);
       el.dataset.exposed = "1";
@@ -323,7 +418,7 @@ function inLibrary(key) {
 function freshCards(cards, used = new Set(app.feed.cards.map(c => c.item.key))) {
   return (cards || []).filter(c => {
     const key = c?.item?.key;
-    if (!key || used.has(key) || inLibrary(key) || seenRecently(key)) return false;
+    if (!key || used.has(key) || inLibrary(key) || seenRecently(key) || !allowedCard(c)) return false;
     used.add(key);
     return true;
   });
@@ -333,12 +428,19 @@ function reconcileFeed() {
   const before = app.feed.cards.length;
   if (!before) return;
   const track = qs("#feedTrack");
+  app.feed.cards = app.feed.cards.filter(c => !inLibrary(c.item.key) && allowedCard(c));
+  const kept=new Map(app.feed.cards.map(c=>[c.item.key,c]));
   for (const el of qsa(".feed-card", track)) {
-    if (!inLibrary(el.dataset.key)) continue;
+    const card=kept.get(el.dataset.key);
+    if (card) {
+      const hint=el.querySelector("[data-notice]");
+      if (hint) hint.textContent=card.notice || "";
+      paintCardState(el,store.get(el.dataset.key)?.status || "");
+      continue;
+    }
     exposureObserver?.unobserve(el);
     el.remove();
   }
-  app.feed.cards = app.feed.cards.filter(c => !inLibrary(c.item.key));
   const used = new Set(app.feed.cards.map(c => c.item.key));
   app.feed.pending = app.feed.pending.map(batch => freshCards(batch,used)).filter(b => b.length);
   if (app.feed.cards.length < before && app.feed.cards.length < 4 && !app.feed.loading) {
@@ -361,6 +463,8 @@ function paintCachedFeed() {
   watchCards(track);
   // 预取队列也一起恢复（看一批、缓存两批）
   app.feed.pending = batches;
+  // 恢复最多四批时，不为 32 张卡片同时请求详情；仅在真正曝光后按需补齐。
+  for (const card of [...cached, ...batches.flat()]) card.restored = true;
   // 让引擎知道这批已经露过面，下一批不会重复
   engine.markShown([...used]);
   for (const el of qsa(".feed-card", track)) {
@@ -457,6 +561,7 @@ function setView(name) {
 let feedGen = 0;
 
 async function refreshFeed(initial = false, { force = false } = {}) {
+  if (!book?.ready) return showFeedEmpty();
   if (app.feed.loading && !force) return;
   if (initial) app.feed.exhausted = false;
   if (app.feed.exhausted && !initial) return;
@@ -472,6 +577,8 @@ async function refreshFeed(initial = false, { force = false } = {}) {
 
   if (initial) {
     engine.reset();
+    engine.policy.results.clear();
+    qs("#feedEmpty").hidden=true;
     app.feed.pending = [];
     app.feed.cards = [];
     app.feed.done.clear();
@@ -593,7 +700,7 @@ function renderFeedBatch(cards, { reset = false } = {}) {
 
 function updateFeedHint() {
   const hint = qs("#feedHint");
-  const counts = store.counts();
+  const counts = store.counts(book?.library(store.all()) || store.all());
   if (!hint) return;
   if (counts.watched === 0) {
     hint.textContent = "先刷几部，点「看过」—— 越刷越准";
@@ -610,7 +717,11 @@ function showFeedEmpty(detail = "") {
 
   const msg = qs(".feed-empty__msg");
   if (msg) {
-    if (!tmdb.configured) {
+    if (!book?.ready) {
+      msg.textContent="观影偏好尚未核实，已暂停推荐。可重试同步，或前往搜索和片库。";
+    } else if (!detail && book.filters.some(r=>["exclude","excludeKnown","require"].includes(r.direction))) {
+      msg.textContent="当前条件下暂无匹配，请在设置中调整观影偏好。"+engine.policy.summary();
+    } else if (!tmdb.configured) {
       msg.textContent = "暂时无法连接影片库，请稍后重试。";
     } else if (detail) {
       msg.textContent = `推荐加载失败：${detail}`;
@@ -654,7 +765,7 @@ function consumeFeed() {
   while (app.feed.pending.length) {
     const next = freshCards(app.feed.pending.shift());
     if (!next.length) continue;
-    renderFeedBatch(next);
+    renderFeedBatch(engine.ranker ? engine.ranker.pending(next) : next);
     prefetchFeed();
     return;
   }
@@ -690,7 +801,11 @@ function prefetchFeed() {
 /** 把标记状态画到右侧操作栏上：选中项变色，但不锁死 */
 function paintCardState(el, status) {
   if (!el) return;
-  const map = { watched: "watched", wish: "wish", skipped: "skip" };
+  const decision=book?.intent(el.dataset.key)?.direction;
+  const more=el.querySelector('[data-act="intent"] span');
+  if (more) more.textContent=decision && decision!=="want"?choices[decision][0]:"意图";
+  if (decision==="want") status="wish";
+  const map = { watched: "watched", wish: "wish", skipped: "intent" };
   el.dataset.state = status || "";
   for (const btn of qsa(".rail-btn", el)) {
     btn.setAttribute("aria-pressed", String(map[status] === btn.dataset.act));
@@ -706,7 +821,21 @@ function markCard(el, status) {
     ? { ...card.details, key, features }
     : { ...(card?.item || {}), key, features };
 
+  if (status!=="watched") {
+    const current=book.intent(key)?.direction;
+    const select=value=>{
+      decide(item,value);
+      if (!el.isConnected) return;
+      paintCardState(el,store.get(key)?.status || "");
+      if (value) scrollNext(el);
+    };
+    if (status==="intent") return openIntent(item,current,select);
+    return select(status==="wish" ? (current==="want"?null:"want") : "dislike");
+  }
   const result = store.toggle(item, status);
+  if (result && (!card?.details || card.details.keywordState !== "complete" || card.details.creditsComplete === false)) {
+    engine.completeEntry(result);
+  }
   // 再点一次同一状态就是取消，所以状态以 store 为准
   const entry = store.get(key);
   paintCardState(el, entry?.status || "");
@@ -811,7 +940,7 @@ function visibleLibraryEntries(entries) {
 }
 
 function renderLibrary() {
-  const entries=distinctEntries(store.all());
+  const entries=distinctEntries(book?.library(store.all()) || store.all());
   const counts = store.counts(entries);
   qs("#libSummary").textContent = `观影足迹　看过 ${counts.watched} 部 · 想看 ${counts.wish} 部`;
   qs("#libStats").innerHTML = statsHtml(counts, app.genreName);
@@ -1175,7 +1304,7 @@ function renderSearchGrid() {
   if (!grid) return;
   app.search.items.forEach(remember);
   grid.innerHTML = app.search.items
-    .map((item) => gridCardHtml(item, { entry: store.get(item.key), genreName: app.genreName }))
+    .map((item) => gridCardHtml(item, { entry: gridEntry(item.key), genreName: app.genreName }))
     .join("");
 }
 
@@ -1225,7 +1354,7 @@ async function openDetail(key) {
 
   let details;
   try {
-    details = await tmdb.details(type, id);
+    details = await engine.detailsOf(type, id);
   } catch (err) {
     sourceBox?.classList.remove("is-loading");
     toast(err.message || "加载详情失败", "err");
@@ -1234,6 +1363,8 @@ async function openDetail(key) {
   sourceBox?.classList.remove("is-loading");
 
   const entry = store.get(key);
+  // 旧条目在正常打开详情时复用已取回的数据。仅投影到内存，下一次用户编辑时再保存。
+  if (entry) store.attachFeatures(key, featuresOf(details), entry);
   if (!entry && app.view === "feed" && engine.detailInterest) {
     engine.detailInterest.delete(key);
     engine.detailInterest.set(key, {type, key, features:featuresOf(details)});
@@ -1279,15 +1410,21 @@ function wireDetail(details) {
   const detailItem = () => ({
     ...details,
     key: details.key,
-    features: store.get(details.key)?.features || featuresOf(details),
+    features: featuresOf(details),
   });
 
   const refreshEntry = () => {
     const entry = store.get(details.key);
     const status = entry?.status || "";
+    const decision=book?.intent(details.key)?.direction;
     for (const btn of qsa("[data-status]", box)) {
-      if (btn.dataset.status === "clear") { btn.hidden = !status; continue; }
-      const active = btn.dataset.status === status;
+      if (btn.dataset.status === "clear") {
+        btn.hidden = !status && !decision;
+        btn.textContent=decision?"清除意图":"清除标记";
+        continue;
+      }
+      const active = decision && btn.dataset.status!=="watched"
+        ? decision===({wish:"want",skipped:"dislike"})[btn.dataset.status] : btn.dataset.status===status;
       btn.dataset.on = active ? "1" : "0";
       btn.setAttribute("aria-pressed", String(active));
     }
@@ -1306,12 +1443,18 @@ function wireDetail(details) {
       const status = statusBtn.dataset.status;
       const entry = store.get(details.key);
       if (status === "clear") {
+        if (book?.intent(details.key)) {
+          decide(detailItem(),null);
+          refreshEntry();
+          return;
+        }
         if (entry) store.remove(details.key);
         refreshEntry();
         toast("已清除标记");
         return;
       }
-      if (entry?.status !== status) store.toggle(detailItem(), status);
+      if (status==="wish" || status==="skipped") decide(detailItem(),status==="wish"?"want":"dislike");
+      else if (entry?.status !== status) store.toggle(detailItem(), status);
       refreshEntry();
       return;
     }
@@ -1537,17 +1680,14 @@ async function backfillCountries() {
   const ns=store.ns;
   state.backfilling=true;
   try {
-    const details=await tmdb.detailsBatch(missing.map(({type,id})=>({type,id})));
+    const details=await engine.details.load(missing);
     if(ns!==store.ns)return;
     let changed=false;
     details.forEach((d,i)=>{
       const entry=store.get(missing[i].key);
       if(!d||!entry||d.key!==entry.key)return;
       state.attempted.add(entry.key);
-      const f=entry.features||featuresOf(d);
-      entry.features={...f,countries:f.countries?.length?f.countries:(d.countries||[]).slice(0,4),
-        brands:f.brands?.length?f.brands:d.brands||[],platforms:f.platforms?.length?f.platforms:d.platforms||[]};
-      entry.updatedAt=Date.now();
+      store.attachFeatures(entry.key, featuresOf(d), missing[i]);
       changed=true;
     });
     // 一批只持久化、通知、同步一次，重建统一交由 bindStore 调度。
@@ -1589,7 +1729,7 @@ async function openPerson(personId) {
     head.innerHTML = personHeadHtml(person, credits.length);
     credits.forEach(remember);
     grid.innerHTML = credits
-      .map((item) => gridCardHtml(item, { entry: store.get(item.key), genreName: app.genreName }))
+      .map((item) => gridCardHtml(item, { entry: gridEntry(item.key), genreName: app.genreName }))
       .join("");
     if (!credits.length) grid.innerHTML = `<p class="status">没有找到作品。</p>`;
   } catch (err) {
@@ -1601,7 +1741,7 @@ async function openPerson(personId) {
 /* ============================ 设置 ============================ */
 
 function settingsHtml() {
-  const counts = store.counts();
+  const counts = store.counts(book?.library(store.all()) || store.all());
   const loggedIn = Boolean(api.getToken()) && Boolean(api.getUser());
   return `
 <div class="settings prefs">
@@ -1615,6 +1755,8 @@ function settingsHtml() {
   <section>
     <div class="pref-line"><div><strong>推荐口味</strong><div class="hint">${preferenceNames(api.getUser()) || "根据看片记录推荐"}</div></div>
     <button id="changeTaste" class="btn btn--small" type="button">重选类别</button></div>
+    <div class="pref-line"><span>观影偏好<small>本次筛选、内容排除与单片意图</small></span>
+    <button id="managePrefs" class="btn btn--small" type="button">管理</button></div>
     <label class="pref-line"><span>省流量模式<small>关闭下一批推荐的后台预取</small></span><input type="checkbox" role="switch" data-option="saveData" ${option("saveData",false) ? "checked" : ""}></label>
     <label class="pref-line"><span>影谱自动旋转<small>关闭后仍可拖动星系</small></span><input type="checkbox" role="switch" data-option="rotate" ${option("rotate",true) ? "checked" : ""}></label>
   </section>
@@ -1721,6 +1863,7 @@ function openSettings() {
 function wireSettings() {
   const box = qs(".modal__box");
   qs("#prefInfo", box).onclick = openPrivacy;
+  qs("#managePrefs",box).onclick=managePreferences;
   qs("#btnUserList", box)?.addEventListener("click", openUserList);
   for (const toggle of qsa("[data-option]", box)) toggle.onchange = () => {
     const name = toggle.dataset.option;
@@ -2093,7 +2236,10 @@ function bindEvents() {
     renderTastePanel(id);
   });
   qs("#btnOpenSettings2")?.addEventListener("click", () => openSettings());
-  qs("#btnFeedRetry")?.addEventListener("click", () => refreshFeed(true));
+  qs("#btnFeedRetry")?.addEventListener("click", () => book?.ready ? refreshFeed(true) : syncBook());
+  const resume=debounce(()=>{ if (book && !document.hidden) syncBook(); },350);
+  window.addEventListener("online",resume);
+  document.addEventListener("visibilitychange",resume);
   const fab = qs("#btnFeedRefresh");
   fab?.addEventListener("click", () => {
     if (app.feed.loading) return;
@@ -2113,7 +2259,7 @@ function bindEvents() {
   }
   qs("#btnPersonBack").addEventListener("click", () => setView(app.previousView || "feed"));
 
-  // 手机手势：左滑跳过 / 右滑想看 / 长按详情
+  // 手机手势：左滑不感兴趣 / 右滑想看 / 长按详情
   initSwipe(qs("#feedScroller"), {
     onSkip: (card) => markCard(card, "skipped"),
     onWish: (card) => markCard(card, "wish"),
@@ -2154,7 +2300,7 @@ function bindEvents() {
         return;
       }
       event.stopPropagation();
-      markCard(card, act === "watched" ? "watched" : act === "wish" ? "wish" : "skipped");
+      markCard(card, act === "watched" ? "watched" : act === "wish" ? "wish" : act==="intent" ? "intent" : "skipped");
       return;
     }
 
@@ -2184,16 +2330,14 @@ function bindEvents() {
 
       const status = mini.dataset.act === "wish" ? "wish" : "watched";
       const item = { ...base, key, features: entry?.features || base.features || null };
+      if (status==="wish" && (entry?.status!=="wish" || book.intent(key))) {
+        return decide(item,book.intent(key)?.direction==="want"?null:"want");
+      }
       if(key.startsWith("anilist:")&&!item.features)item.features=featuresOf({...item,genreIds:[16]});
       const result = store.toggle(item, status);
 
-      // 列表页标记的条目还没有演员/关键词，后台补一次，推荐才准
-      if (result && (status === "watched" || item.anilistKey) && !result.features) {
-        tmdb
-          .details(item.type, item.id)
-          .then((d) => store.attachFeatures(key, featuresOf(d)))
-          .catch(() => {});
-      }
+      // 列表特征也可能是残缺的；复用刷片和详情弹窗的缓存与在途请求。
+      if (result && result.features?.keywordState !== "complete") engine.completeEntry(result);
 
       if (app.view === "library") renderLibrary();
       else if (app.view === "search") renderSearchGrid();

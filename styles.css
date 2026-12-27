@@ -1936,6 +1936,15 @@ body:has(#view-feed:not([hidden])) .topbar::before {
 .modal__box {box-shadow:var(--glass-edge),var(--shadow-pop);background:var(--panel)}
 .modal__box:has(.prefs) {background:var(--glass)}
 .settings.prefs {background:none}
+.intent-panel .row {display:flex;gap:8px;flex-wrap:wrap}
+.intent-panel select {flex:1;min-width:0;max-width:100%;padding:10px;border-radius:12px;color:inherit;background:#292930;border:1px solid #ffffff20;color-scheme:dark}
+.intent-panel .pref-line span {min-width:0;overflow-wrap:anywhere}
+.intent-panel .pref-line .btn {flex-shrink:0}
+.intent-panel button[data-choice] {width:100%;border:0;background:none;color:inherit;padding:12px;cursor:pointer;border-radius:12px}
+.intent-panel button[data-choice]:hover,.intent-panel button[data-choice][aria-pressed=true] {background:#ffffff16}
+.intent-panel button[data-choice][aria-pressed=true] strong::before {content:"✓ "}
+.intent-notice {color:#ffe0ac;font-weight:600}
+.intent-notice:empty {display:none}
 .prefs section,.stat,#searchFilters,#searchForm,#libSeg {
   background:var(--surface);box-shadow:var(--glass-edge);border:1px solid var(--line)
 }

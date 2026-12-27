@@ -1,4 +1,4 @@
-# 影迹 · CineLog
+# 影迹 · Cinelog 2.0.0
 
 **下一部，不用找。**
 
@@ -9,12 +9,16 @@
 - 推送：`pwsh scripts/push.ps1` 只推 GitHub；大版本节点再加 `-Mirror` 同步 Gitee
 - [更新日志](./CHANGELOG.md) · [安全与隐私](./SECURITY.md) · [开源协议 MIT](./LICENSE) · [Bug 审计](./docs/BUG-AUDIT.md)
 
-> 打开后可以直接注册：登录门点「没有账号？创建一个」，填用户名（拼音小写）+ 口令 + 邀请码。
+> 点「开始探索」可免登录试刷。注册时填写用户名和口令，邀请码可选。
 > 每人一份独立片库，互相看不见；换设备登录同一个账号就能接着刷。
 
 ---
 
 ## 它是什么
+
+2.0.0 延续原版默认推荐排序，详情与完整关键词在后台补全。六维语义画像在本地生成。多维排序仅供显式开启的灰度测试，离线实验不进入站点。
+
+刷片时可选择想看、有兴趣、观望、不感兴趣或拒绝。「看过」和评分仍由片库单独管理。长期偏好与单片意图在登录后通过 Gist 同步，临时筛选仅在当前会话生效。详见[偏好和同步说明](docs/stage3.md)与[推荐灰度说明](docs/stage4.md)。
 
 | 功能 | 说明 |
 |---|---|
@@ -120,8 +124,8 @@ tcb gateway route add --path /api --target function:cinelog --path-transmission
 ### 5. 发布前端
 
 ```bash
-powershell -File scripts\deploy-site.ps1              # 自动 +0.01 并发布
-powershell -File scripts\deploy-site.ps1 -Version 1.13  # 回滚到指定版本
+pwsh -File scripts\deploy-site.ps1 -Version 2.0.0 -BuildOnly  # 仅生成静态目录
+pwsh -File scripts\deploy-site.ps1 -Version 2.0.0             # 指定版本发布
 ```
 
 发布后的结构：

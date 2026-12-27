@@ -7,35 +7,33 @@
 #   3. 根目录的 version.json 供前端检查更新，旧版本会提示切到新版
 #
 # 用法：
-#   powershell -File scripts\deploy-site.ps1               # 自动 +0.01
-#   powershell -File scripts\deploy-site.ps1 -Version 1.09 # 指定版本（回滚指回旧版）
+#   pwsh -File scripts\deploy-site.ps1 -Version 2.0.0 -BuildOnly
+#   pwsh -File scripts\deploy-site.ps1 -Version 2.0.0
 
-param([string]$Version = "")
+param([string]$Version = "", [switch]$BuildOnly)
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $versionFile = Join-Path $PSScriptRoot "site-version.txt"
 $envId = "inappropriate-wolf-d4cs8c95a6cf9"
 
-# 版本号格式：<大版本>.0.<补丁号>，大版本锁死在 3，只有补丁号自增
-$MAJOR = 3
-
 if (-not $Version) {
-  $raw = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { "$MAJOR.0.0" }
+  $raw = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+  if ($raw -notmatch '^\d+\.\d+(\.\d+)?$') { throw "版本文件格式错误" }
   $parts = $raw -split '\.'
+  $MAJOR = $parts[0]
   # 兼容旧的 "3.24" 两段式
   $minor = if ($parts.Count -ge 3) { [int]$parts[1] } else { 0 }
   $patch = if ($parts.Count -ge 3) { [int]$parts[2] } elseif ($parts.Count -eq 2) { [int]$parts[1] } else { 0 }
   $Version = "$MAJOR.$minor." + ($patch + 1)
 }
 
-$check = $Version -split '\.'
-if ([int]$check[0] -ne $MAJOR) {
-  throw "大版本锁死在 $MAJOR，收到：$Version（回滚旧版可传 3.24 这种两段式）"
+if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') {
+  throw "版本号必须为数字点分格式"
 }
 
-$stage = Join-Path $env:TEMP "cinelog-release-$Version"
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+$buildRoot = Join-Path $env:TEMP "cinelog-release-$Version-$([guid]::NewGuid())"
+$stage = Join-Path $buildRoot "site"
 
 # ---- 1) 资源目录：assets/<版本>/ ----
 $assetDir = Join-Path $stage "assets\$Version"
@@ -45,10 +43,11 @@ Copy-Item (Join-Path $repo "js\*") (Join-Path $assetDir "js") -Force -Recurse
 
 # ---- 1.5) 压缩（CDN 不给我们 gzip，只能自己压）----
 # 有 esbuild 就压，没网/没装就原样发，不影响功能
-$minOut = Join-Path $stage "_min"
+$minOut = Join-Path $buildRoot "_min"
 try {
   New-Item -ItemType Directory -Path $minOut -Force | Out-Null
   $null = & npx --yes esbuild "$assetDir\js\*.js" --minify --format=esm --charset=utf8 --outdir=$minOut --log-level=error
+  if ($LASTEXITCODE -ne 0) { throw "JS 压缩失败" }
   $null = & npx --yes esbuild "$assetDir\styles.css" --minify --charset=utf8 --outfile="$minOut\styles.css" --log-level=error
   if (Test-Path (Join-Path $minOut "styles.css")) {
     Copy-Item (Join-Path $minOut "*.css") $assetDir -Force
@@ -84,14 +83,14 @@ $html = $html.Replace(
 # ---- 3) 版本清单：供前端检查更新 ----
 $manifest = @{ version = $Version; at = (Get-Date).ToString("s") } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText((Join-Path $stage "version.json"), $manifest, (New-Object Text.UTF8Encoding($false)))
+if ($BuildOnly) { Write-Output $stage; return }
 
 # ---- 4) 上传（覆盖根 index.html / version.json，新增 assets/<版本>）----
 Push-Location $stage
 $ErrorActionPreference = "Continue"
 try {
   $out = tcb hosting deploy . / -e $envId 2>&1 | Out-String
-  if ($out -match "×") {
-    Write-Host $out
+  if ($LASTEXITCODE -ne 0 -or $out -match "×") {
     throw "部署失败"
   }
 } finally {

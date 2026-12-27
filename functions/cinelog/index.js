@@ -157,6 +157,13 @@ const GH_API = "https://api.github.com";
 const GIST_FILE = "cinelog-state.json";
 
 let cachedGistId = process.env.GIST_ID || "";
+const preferenceService = require("./preferences.js").createPreferenceService({
+  read: () => {
+    if (!cachedGistId) throw Error("片库尚未初始化");
+    return ghFetch("/gists/" + cachedGistId);
+  },
+  patch: files => ghFetch("/gists/" + cachedGistId, {method:"PATCH",body:JSON.stringify({files})}),
+});
 /** 内存里的 db 缓存：减少对 GitHub 的往返（写操作会清掉） */
 let dbCache = { value: null, at: 0 };
 
@@ -683,6 +690,7 @@ async function handleDeleteUser(body, token) {
   if (ADMIN_USERS.includes(uid)) return fail(400, "不能删管理员");
   if (!db.accounts[uid]) return fail(404, "没有这个账号");
 
+  await preferenceService.clear(uid);
   delete db.accounts[uid];
   delete db.users[uid];
   db.updatedAt = Date.now();
@@ -881,6 +889,19 @@ exports.main = async (event) => {
         return await handleRegister(body);
       case "pull":
         return await handlePull(token);
+      case "pullPreferences":
+      case "pushPreferences": {
+        const auth=verifyToken(token);
+        if (!auth.ok) return fail(401,"登录已过期，请重新登录");
+        if (!loadAccounts()[auth.user] && !(await readDb()).accounts[auth.user]) return fail(403,"账号已注销");
+        try {
+          const data=body.action==="pullPreferences" ? await preferenceService.pull(auth.user)
+            : await preferenceService.push(auth.user,body.device,body.changes);
+          return send(200,{ok:true,user:auth.user,...data});
+        } catch (err) {
+          return err.status===400 ? fail(400,"偏好变更无效") : fail(503,"偏好同步未完成，请稍后重试");
+        }
+      }
       case "push":
         return await handlePush(body, token);
       case "translate":

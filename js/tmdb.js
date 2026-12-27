@@ -100,8 +100,13 @@ export function normalizeDetails(raw, type) {
         .filter((p) => p.job === "Director")
         .map((p) => ({ id: p.id, name: p.name, job: "Director", profile: p.profile_path || "" }));
 
-  const keywordsRaw = raw.keywords || {};
-  const keywords = (keywordsRaw.keywords || keywordsRaw.results || []).map((k) => ({ id: k.id, name: k.name }));
+  const rows = raw.keywords?.keywords ?? raw.keywords?.results;
+  const keywords = (Array.isArray(rows) ? rows : [])
+    .filter(k => Number.isInteger(k?.id) && k.id > 0)
+    .map(k => ({ id: k.id, name: k.name ?? null }));
+  // 缺失或出错的附加响应不能用空数组覆盖已知数据。
+  const keywordState = !Array.isArray(rows) || raw.keywords.success === false ? "missing"
+    : keywords.length !== rows.length || keywords.some(k => !k.name) ? "partial" : "complete";
 
   const videos = ((raw.videos && raw.videos.results) || []).filter((v) => v.site === "YouTube");
   const trailer =
@@ -134,6 +139,8 @@ export function normalizeDetails(raw, type) {
     genres,
     genreIds: genres.map((g) => g.id),
     keywords,
+    keywordState,
+    creditsComplete: Array.isArray(credits.cast) && Array.isArray(raw.credits?.crew),
     cast,
     creators,
     crewDir: crew

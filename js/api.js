@@ -199,6 +199,18 @@ export async function push(state) {
   return json.state || null;
 }
 
+export function preferenceTransport(user) {
+  const send = (action, data={}) => {
+    const token=getToken();
+    if (!token || getUser()!==user) throw new ApiError("账号已切换");
+    return call({action,token,...data});
+  };
+  return {
+    pull:()=>send("pullPreferences"),
+    push:(device,changes)=>send("pushPreferences",{device,changes}),
+  };
+}
+
 /** 机器翻译（服务端优先走腾讯云 TMT，没配密钥时退回 MyMemory） */
 export async function translate(texts) {
   const list = (Array.isArray(texts) ? texts : [texts]).map((t) => String(t || "")).filter((t) => t.trim());
@@ -254,7 +266,14 @@ function flushDisk() {
   }, 800);
 }
 
+// 附带关键词的详情由公共详情缓存统一管理。不要再从 6 小时的列表缓存
+// 读回残缺响应，也不要把每批演职员、视频和相似片同步序列化到 localStorage。
+function isDetail(key) {
+  return /^\/3\/(movie|tv)\/\d+\?/.test(key) && key.includes("keywords");
+}
+
 function cacheGet(key) {
+  if (isDetail(key)) return null;
   const now = Date.now();
   const mem = memCache.get(key);
   if (mem && now - mem.t < TMDB_TTL) return mem.v;
@@ -268,6 +287,7 @@ function cacheGet(key) {
 }
 
 function cacheSet(key, value) {
+  if (isDetail(key)) return;
   const entry = { t: Date.now(), v: value };
   memCache.set(key, entry);
   if (memCache.size > TMDB_MAX) memCache.delete(memCache.keys().next().value);
@@ -371,7 +391,7 @@ export async function tmdbBatch(requests) {
   [...missing.keys()].forEach((key, i) => {
     const row = fresh[i];
     results.set(key, row);
-    if (row?.ok && row.data && JSON.stringify(row.data).length < 24000) cacheSet(key, row.data);
+    if (row?.ok && row.data && !isDetail(key) && JSON.stringify(row.data).length < 24000) cacheSet(key, row.data);
   });
   return keys.map((key,i) => hits[i] ? {ok:true, data:hits[i]} : results.get(key));
 }

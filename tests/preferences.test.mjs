@@ -4,9 +4,53 @@ import {Preferences, FeedPolicy, eligibility, choices} from "../js/preferences.j
 import {Store} from "../js/store.js";
 import {FeedEngine} from "../js/feed.js";
 import {progress,editions} from "../js/oscars.js";
+import {feedCardHtml,feedDecision} from "../js/ui.js";
 
 const film={key:"movie:111083",id:111083,type:"movie",title:"尸体",genreIds:[80,9648]};
 const book=()=>Object.assign(new Preferences("test"),{ready:true});
+test("刷片只展示三种选择，直接沿用五态意图及原始强度",()=>{
+  const html=feedCardHtml({item:film});
+  const actions=[...html.matchAll(/<button [^>]*data-act="([^"]+)"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/g)];
+  assert.equal((html.match(/<button /g)||[]).length,3);
+  assert.deepEqual(actions.map(m=>m.slice(1)),[["want","想看"],["dislike","不想看"],["undecided","不知道"]]);
+  const b=book();
+  for(const [i,[,action]] of actions.entries()){
+    b.decide(film,feedDecision(b,film,action));
+    assert.equal(b.intents.length,1);
+    assert.equal(b.intent(film.key).direction,action);
+    assert.equal(b.intent(film.key).strength,[1,-.25,0][i]);
+  }
+  assert.deepEqual(b.suggestions(),[]);
+  assert.equal(eligibility(b,film),"allow");
+});
+test("旧意图不随渲染改变，拒绝含关联标识及待同步撤销均不可被快捷操作冲掉",()=>{
+  const b=book(), item={...film,anilistKey:"anilist:1"};
+  b.set(film.key,"interested");
+  b.set(item.anilistKey,"reject");
+  const before=b.exportData();
+  feedCardHtml({item});
+  for(const action of ["want","dislike","undecided","watched","intent"])
+    assert.equal(feedDecision(b,item,action),undefined);
+  assert.deepEqual(b.exportData(),before);
+  b.set(film.key,"reject");
+  assert.equal(feedDecision(b,film,"undecided"),undefined);
+  b.confirmed[film.key]={...b.pending[film.key],revision:2};
+  b.set(film.key,null);
+  assert.equal(feedDecision(b,film,"undecided"),undefined);
+  assert.equal(eligibility(b,film),"work");
+});
+test("再次点想看沿用意图撤销规则，保留旧版已看记录",()=>{
+  const b=book(), entries=[{...film,status:"watched",rating:9,note:"保留"}];
+  const before=structuredClone(entries);
+  b.decide(film,feedDecision(b,film,"want"));
+  assert.deepEqual(b.library(entries),before);
+  const undo=feedDecision(b,film,"want");
+  assert.equal(undo,null);
+  b.decide(film,undo);
+  assert.equal(b.pending[film.key].deleted,true);
+  assert.deepEqual(b.library(entries),before);
+});
+
 test("快速模式、详情失败回退及空池均不回填拒绝或硬排除的作品",async()=>{
   const b=book();
   const engine=new FeedEngine({tmdb:{genres:async()=>({movie:[],tv:[]})},store:new Store()});

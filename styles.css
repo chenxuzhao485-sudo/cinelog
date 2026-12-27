@@ -307,12 +307,9 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 }
 .rail-btn:hover svg { background: rgba(255, 255, 255, 0.16); }
 .rail-btn:active svg { transform: scale(0.92); }
-.rail-btn--watched svg { background: #fff; border-color: transparent; color: #000; stroke-width: 2.2; }
 
 /* 已标记：按钮变色而不是禁用，滚回来还能改 */
-.rail-btn--watched[aria-pressed="true"] svg { background: #30d158; color: #04200f; border-color: transparent; }
 .rail-btn--wish[aria-pressed="true"] svg { background: #ff9f0a; color: #241a00; border-color: transparent; }
-.rail-btn--skip[aria-pressed="true"] svg { background: rgba(255, 255, 255, 0.3); color: #fff; }
 .rail-btn[aria-pressed="true"] span { color: #fff; opacity: 1; }
 
 /* 滑动时的提示气泡 */
@@ -1430,7 +1427,6 @@ button:focus-visible, summary:focus-visible, .card:focus-visible {outline:3px so
 .rail-btn--wish,.rail-btn[aria-pressed=true] {background:white;color:#111}
 .rail-btn[aria-pressed=true] span {color:inherit}
 .rail-btn[aria-pressed=true] {background:#b8d8ff}
-.rail-btn--skip {order:4;background:transparent;border:none}
 .feed-fab {top:18px;right:18px;bottom:auto;width:44px;height:44px}
 .view-title,.detail__titles h2 {letter-spacing:-.035em;font-size:clamp(27px,3vw,42px)}
 .footprint {margin:-4px 0 24px;color:#bebfc6;font-size:14px}
@@ -1471,7 +1467,7 @@ button:focus-visible, summary:focus-visible, .card:focus-visible {outline:3px so
   .feed-card__overview {font-size:14px}
   .feed-card__rail {gap:7px;margin-top:16px}
   .rail-btn {padding:0 12px;font-size:14px;min-width:44px;min-height:44px}
-  .rail-btn--skip span,.rail-btn--detail span {display:none}
+  .feed-card__rail .rail-btn {flex:1;max-width:130px;white-space:nowrap;padding-inline:4px}
   .detail__head {padding:135px 18px 0;align-items:flex-start}
   .detail__poster {display:none}
   .detail__body {padding:16px 18px 28px}
@@ -1925,7 +1921,7 @@ body:has(#view-feed:not([hidden])) .topbar::before {
 }
 .topbar .kind-menu,.xselect-menu,.toast,.gate .gate__card,.gate:not(.is-explore) .gate__card,
 .gate__auth-btn.gate__auth-btn--primary,.modal__close,.pick,#tasteFilter,
-.rail-btn:not(.rail-btn--wish):not(.rail-btn--skip):not([aria-pressed=true]) {
+.rail-btn:not(.rail-btn--wish):not([aria-pressed=true]) {
   background:var(--glass);border:1px solid var(--line);box-shadow:var(--glass-shadow);
   -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)
 }

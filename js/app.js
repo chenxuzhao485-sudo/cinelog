@@ -8,6 +8,7 @@ import {
   closeModal,
   detailHtml,
   feedCardHtml,
+  feedDecision,
   gridCardHtml,
   isModalOpen,
   openModal,
@@ -31,9 +32,9 @@ import { enrichWithTmdb, queryTag, resolveToTmdb, uniqueAnime, distinctEntries }
 import { localizeOverview, localizeReasons } from "./i18n.js";
 import { enhanceSelects } from "./select.js";
 import { initSwipe } from "./swipe.js";
-import { Preferences, FeedPolicy, choices } from "./preferences.js";
+import { Preferences, FeedPolicy } from "./preferences.js";
 import { syncPreferences } from "./preference-sync.js";
-import { openIntent, openPreferences } from "./preference-ui.js";
+import { openPreferences } from "./preference-ui.js";
 import { semanticCache } from "./semantic-cache.js";
 
 const tmdb = new Tmdb("server", {
@@ -798,52 +799,33 @@ function prefetchFeed() {
     });
 }
 
-/** 把标记状态画到右侧操作栏上：选中项变色，但不锁死 */
+/** 旧片库只用于回显，未展示的意图不折算成其他状态。 */
 function paintCardState(el, status) {
   if (!el) return;
-  const decision=book?.intent(el.dataset.key)?.direction;
-  const more=el.querySelector('[data-act="intent"] span');
-  if (more) more.textContent=decision && decision!=="want"?choices[decision][0]:"意图";
-  if (decision==="want") status="wish";
-  const map = { watched: "watched", wish: "wish", skipped: "intent" };
+  const decision = book?.intent(el.dataset.key)?.direction ?? ({ wish: "want", skipped: "dislike" })[status];
   el.dataset.state = status || "";
   for (const btn of qsa(".rail-btn", el)) {
-    btn.setAttribute("aria-pressed", String(map[status] === btn.dataset.act));
+    btn.setAttribute("aria-pressed", String(decision === btn.dataset.act));
   }
 }
 
-function markCard(el, status) {
-  if (!el) return;
+function markCard(el, action) {
+  if (!el || !book) return;
   const key = el.dataset.key;
   const card = app.feed.cards.find((c) => c.item.key === key);
-  const features = card?.features || (card?.details ? featuresOf(card.details) : null);
-  const item = card?.details
-    ? { ...card.details, key, features }
-    : { ...(card?.item || {}), key, features };
-
-  if (status!=="watched") {
-    const current=book.intent(key)?.direction;
-    const select=value=>{
-      decide(item,value);
-      if (!el.isConnected) return;
-      paintCardState(el,store.get(key)?.status || "");
-      if (value) scrollNext(el);
-    };
-    if (status==="intent") return openIntent(item,current,select);
-    return select(status==="wish" ? (current==="want"?null:"want") : "dislike");
+  if (!card) return;
+  const value = feedDecision(book, card.item, action);
+  if (value === undefined) return;
+  const next = el.nextElementSibling;
+  const features = card.features || (card.details ? featuresOf(card.details) : null);
+  decide({ ...(card.details || card.item), key, features }, value);
+  // 不想看可能同时移除前面已标想看的卡片，按原来的下一张定位，避免跨片。
+  if (!el.isConnected) {
+    if (next?.isConnected) next.scrollIntoView({ behavior: "instant", block: "start" });
+    return;
   }
-  const result = store.toggle(item, status);
-  if (result && (!card?.details || card.details.keywordState !== "complete" || card.details.creditsComplete === false)) {
-    engine.completeEntry(result);
-  }
-  // 再点一次同一状态就是取消，所以状态以 store 为准
-  const entry = store.get(key);
-  paintCardState(el, entry?.status || "");
-
-  // 刷片是连续动作，标记后不弹提示，免得挡住下一张
-  updateFeedHint();
-  // 取消标记时停在原地，别把刚改的这张划走
-  if (result) scrollNext(el);
+  paintCardState(el, store.get(key)?.status || "");
+  if (value) scrollNext(el);
 }
 
 /** 自己控时长的滚动：浏览器的 smooth 在整屏 snap 容器里会拖得很虚 */
@@ -2261,8 +2243,8 @@ function bindEvents() {
 
   // 手机手势：左滑不感兴趣 / 右滑想看 / 长按详情
   initSwipe(qs("#feedScroller"), {
-    onSkip: (card) => markCard(card, "skipped"),
-    onWish: (card) => markCard(card, "wish"),
+    onSkip: (card) => markCard(card, "dislike"),
+    onWish: (card) => markCard(card, "want"),
     onDetail: (card) => openDetail(card.dataset.key),
   });
 
@@ -2300,7 +2282,7 @@ function bindEvents() {
         return;
       }
       event.stopPropagation();
-      markCard(card, act === "watched" ? "watched" : act === "wish" ? "wish" : act==="intent" ? "intent" : "skipped");
+      markCard(card, act);
       return;
     }
 
@@ -2373,7 +2355,7 @@ function bindEvents() {
       const prev = cards[Math.max(0, i - 1)];
       prev?.scrollIntoView({ behavior: "smooth", block: "start" });
     } else if (["1", "2", "3"].includes(event.key)) {
-      const map = { 1: "watched", 2: "wish", 3: "skipped" };
+      const map = { 1: "want", 2: "dislike", 3: "undecided" };
       markCard(current, map[event.key]);
     }
   });

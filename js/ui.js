@@ -78,6 +78,15 @@ function genreNamesOf(item, genreName) {
 
 /* ---------------- 刷片卡片 ---------------- */
 
+// undefined 表示忽略操作，null 沿用原有的撤销想看流程。
+export function feedDecision(book, item, action) {
+  if (!["want", "dislike", "undecided"].includes(action)) return;
+  for (const key of [item.key, item.anilistKey]) {
+    if (key && (book.intent(key)?.direction === "reject" || book.confirmed[key]?.direction === "reject")) return;
+  }
+  return action === "want" && book.intent(item.key)?.direction === "want" ? null : action;
+}
+
 export function feedCardHtml(card, { genreName = {} } = {}) {
   const item = card.item;
   const genres = genreNamesOf(item, genreName);
@@ -115,21 +124,17 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
     </div>
   </div>
   <div class="feed-card__rail">
-    <button class="rail-btn rail-btn--wish" data-act="wish" type="button" aria-label="想看">
+    <button class="rail-btn rail-btn--wish" data-act="want" type="button" aria-label="想看">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3s-7.3-4.6-7.3-9.8A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.3 3.2c0 5.2-7.3 9.8-7.3 9.8Z"/></svg>
       <span>想看</span>
     </button>
-    <button class="rail-btn rail-btn--watched" data-act="watched" type="button" aria-label="看过">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.6 4.6L19 7"/></svg>
-      <span>看过</span>
+    <button class="rail-btn" data-act="dislike" type="button" aria-label="不想看">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      <span>不想看</span>
     </button>
-    <button class="rail-btn rail-btn--skip" data-act="intent" type="button" aria-label="观影意图">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-width="3" d="M5 12h.1M12 12h.1M19 12h.1"/></svg>
-      <span>意图</span>
-    </button>
-    <button class="rail-btn rail-btn--detail" data-act="detail" type="button" aria-label="详情">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v5M12 8.1v.2"/></svg>
-      <span>详情</span>
+    <button class="rail-btn" data-act="undecided" type="button" aria-label="不知道">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.8 8a4.2 4.2 0 1 1 6.4 3.6C12.7 12.5 12 13 12 15M12 19v.1" stroke-linecap="round"/></svg>
+      <span>不知道</span>
     </button>
   </div>
 </article>`.trim();

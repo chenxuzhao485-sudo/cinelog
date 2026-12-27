@@ -789,15 +789,9 @@ async function handleRegister(body) {
   }
 
   const exp = Date.now() + TOKEN_TTL_MS;
-  let regRole = role;
-  let regQuota = { count: 0, limit: GUEST_LIMIT };
-  try {
-    const fresh = await readDb();
-    regRole = roleOfUser(uid, fresh);
-    regQuota = quotaOf(uid, fresh, regRole);
-  } catch {
-    /* ignore */
-  }
+  // 写入已成功，直接返回本次提交的角色和配额，避免注册响应再等一次完整 Gist 下载。
+  const regRole = roleOfUser(uid, db);
+  const regQuota = quotaOf(uid, db, regRole);
   return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, created: true, role: regRole, quota: regQuota });
 }
 

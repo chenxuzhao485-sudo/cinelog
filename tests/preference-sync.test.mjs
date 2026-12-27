@@ -94,7 +94,9 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   const oldEnv=process.env;
   process.env={...oldEnv,GIST_ID:"test",GH_TOKEN:"test",SESSION_SECRET:crypto.randomUUID(),ACCOUNTS:"alice:local,bobby:local"};
   t.after(()=>{process.env=oldEnv;});
+  const requests=[];
   t.mock.method(globalThis,"fetch",async(url,init)=>{
+    requests.push(init.method || "GET");
     assert.equal(url,"https://api.github.com/gists/test");
     if(init.method==="PATCH") Object.assign(files,JSON.parse(init.body).files);
     return Response.json({files});
@@ -111,6 +113,13 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   assert.equal(result.records["movie:1"].direction,"reject");
   assert.deepEqual((await request({action:"pullPreferences",token:bob.token})).records,{});
   assert.equal(files["cinelog-state.json"].content,"{}");
+  requests.length=0;
+  const created=await request({action:"register",user:"regtest",password:crypto.randomUUID()});
+  assert.equal(created.created,true);
+  assert.equal(created.role,"guest");
+  assert.equal(created.quota.count,0);
+  assert.ok(created.token);
+  assert.deepEqual(requests,["GET","PATCH"],"注册写入成功后不应再下载整份 Gist");
 });
 test("写成功但回包丢失，离线恢复幂等重放，本次条件不持久化",async()=>{
   const {adapter,sync}=fixture();

@@ -1910,6 +1910,15 @@ main:not(:has(:is(.view--feed,#view-taste):not([hidden]))) {padding-inline:var(-
   color:#101217;background:#f5f6fa;font-weight:650
 }
 .rail-btn[aria-pressed=true] {background:var(--ice);color:#101217}
+/* 浅色选中底上用同色系深色描边，文字仍继承按钮颜色。 */
+.rail-btn[data-act="want"] svg {stroke:#b57a00}
+.rail-btn[data-act="dislike"] svg {stroke:#ff6961}
+.rail-btn[data-act="watched"] svg {stroke:#4cde88}
+.rail-btn[data-act="undecided"] svg {stroke:#b4b7bf}
+.rail-btn[aria-pressed=true][data-act="want"] svg {stroke:#915e00}
+.rail-btn[aria-pressed=true][data-act="dislike"] svg {stroke:#b32630}
+.rail-btn[aria-pressed=true][data-act="watched"] svg {stroke:#086b3c}
+.rail-btn[aria-pressed=true][data-act="undecided"] svg {stroke:#515661}
 .pick .pick-grid button[aria-pressed=true],.kind-opt[aria-pressed=true] {background:var(--ice);color:#0b1320}
 button:focus-visible,a:focus-visible,select:focus-visible,.seg:focus-visible {
   outline:3px solid var(--ice);outline-offset:3px

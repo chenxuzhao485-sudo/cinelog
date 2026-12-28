@@ -138,7 +138,7 @@ export function feedCardHtml(card, { genreName = {}, first = false } = {}) {
       <span>看过</span>
     </button>
     <button class="rail-btn" data-act="undecided" type="button" aria-label="不知道">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.8 8a4.2 4.2 0 1 1 6.4 3.6C12.7 12.5 12 13 12 15M12 19v.1" stroke-linecap="round"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/></svg>
       <span>不知道</span>
     </button>
   </div>

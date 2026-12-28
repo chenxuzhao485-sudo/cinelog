@@ -211,6 +211,8 @@ async function startShared() {
   } catch { /* 存储禁用时不参加实验 */ }
   current.onEdit=debounce(()=>syncBook(current),650);
   const ready=syncBook(current,true);
+  // 公共分类和账号同步并行。个人过滤仍等偏好核实后执行。
+  const genresReady = loadGenres();
   qs("#feedTrack").textContent="正在核对观影偏好…";
   engine.detailInterest = new Map();
   hideGate();
@@ -258,7 +260,7 @@ async function startShared() {
   await ready;
   if (trial) await trial;
   if (book!==current || !api.getToken()) return;
-  await bootData();
+  await bootData(genresReady);
   syncing.catch(() => {});
 
   // 后台补国家字段（影谱/片库判断动漫要用），不阻塞首屏
@@ -285,9 +287,8 @@ async function startShared() {
 
 }
 
-async function bootData() {
-  // 分类和首屏并行拉：以前是先等分类回来才去取片，白白多等一次往返
-  const genresReady = tmdb
+function loadGenres() {
+  return tmdb
     .genres()
     .then((g) => {
       app.genres = g;
@@ -296,8 +297,11 @@ async function bootData() {
       if (app.view === "taste" && app.taste.graph) ensureTaste();
       renderSearchFilters();
     })
-    .catch((err) => toast(err.message || "加载分类失败", "err"))
-    .finally(()=>{if(location.hash==="#/taste" && app.view!=="taste")setView("taste");});
+    .catch((err) => toast(err.message || "加载分类失败", "err"));
+}
+
+async function bootData(genresReady) {
+  genresReady.then(()=>{if(location.hash==="#/taste" && app.view!=="taste")setView("taste");});
 
   // 上次刷到的那一批：直接沿用，不要一进来就换成新的一批
   const hadCache = !engine.ranker && paintCachedFeed();
@@ -459,7 +463,7 @@ function paintCachedFeed() {
   const track = qs("#feedTrack");
   if (!track) return false;
   track.innerHTML = cached
-    .map((card) => feedCardHtml(card, { genreName: app.genreName }))
+    .map((card, i) => feedCardHtml(card, { genreName: app.genreName, first:i===0 }))
     .join("");
   app.feed.cards = cached.slice();
   watchCards(track);
@@ -680,7 +684,7 @@ function renderFeedBatch(cards, { reset = false } = {}) {
   }
   track.insertAdjacentHTML(
     "beforeend",
-    cards.map((card) => feedCardHtml(card, { genreName: app.genreName })).join(""),
+    cards.map((card, i) => feedCardHtml(card, { genreName: app.genreName, first:!app.feed.cards.length && i===0 })).join(""),
   );
   app.feed.cards.push(...cards);
   watchCards(track);
@@ -806,6 +810,11 @@ function paintCardState(el, status) {
   const decision = book?.intent(el.dataset.key)?.direction ?? ({ wish: "want", skipped: "dislike" })[status];
   el.dataset.state = status || "";
   for (const btn of qsa(".rail-btn", el)) {
+    if (btn.dataset.act === "watched") {
+      const label = status === "watched" ? "取消看过" : "看过";
+      btn.setAttribute("aria-label", label);
+      qs("span", btn).textContent = label;
+    }
     btn.setAttribute("aria-pressed", String(btn.dataset.act === "watched" ? status === "watched" : decision === btn.dataset.act));
   }
 }
@@ -816,6 +825,11 @@ function markCard(el, action) {
   const card = app.feed.cards.find((c) => c.item.key === key);
   if (!card) return;
   const watched = action === "watched";
+  if (watched && store.get(key)?.status === "watched") {
+    store.unmarkWatched(key);
+    paintCardState(el, store.get(key)?.status);
+    return;
+  }
   const value = watched ? "watched" : feedDecision(book, card.item, action);
   if (value === undefined) return;
   const next = el.nextElementSibling;
@@ -1421,10 +1435,11 @@ function wireDetail(details) {
     const decision=book?.intent(details.key)?.direction;
     for (const btn of qsa("[data-status]", box)) {
       if (btn.dataset.status === "clear") {
-        btn.hidden = (!status || status==="record") && !decision;
+        btn.hidden = (!status || status==="record" || status==="watched") && !decision;
         btn.textContent=decision?"清除意图":"清除标记";
         continue;
       }
+      if (btn.dataset.status==="watched") btn.textContent=status==="watched"?"取消看过":"看过";
       const active = decision && btn.dataset.status!=="watched"
         ? decision===({wish:"want",skipped:"dislike"})[btn.dataset.status] : btn.dataset.status===status;
       btn.dataset.on = active ? "1" : "0";
@@ -1463,6 +1478,7 @@ function wireDetail(details) {
         return;
       }
       if (status==="wish" || status==="skipped") decide(detailItem(),status==="wish"?"want":"dislike");
+      else if (status==="watched" && entry?.status==="watched") store.unmarkWatched(details.key);
       else if (status==="watched" && inProgress(entry)) return saveProgress("completed");
       else if (status==="watched") store.markWatched(detailItem());
       refreshEntry();
@@ -1962,12 +1978,15 @@ async function pushNow() {
   pushing = true;
   setSyncState("busy");
   const pushedAt = store.state.updatedAt || 0;
+  let editedDuringPush = false;
   try {
     // 只上传片库本体，别把本地设置（可能含旧 Key）带到共享数据里
     const snapshot = store.exportState();
     delete snapshot.settings;
     delete snapshot.lastSyncAt;
     const merged = await api.push(snapshot);
+    // applyServer 自身也会刷新 updatedAt，只检查等待期间的真实编辑，避免循环上传。
+    editedDuringPush = store.state.updatedAt !== pushedAt;
     applyingRemote = true;
     if (merged) store.applyServer(merged);
     applyingRemote = false;
@@ -1977,13 +1996,14 @@ async function pushNow() {
     updateFeedHint();
     return true;
   } catch (err) {
+    editedDuringPush = editedDuringPush || store.state.updatedAt !== pushedAt;
     applyingRemote = false;
     setSyncState("err");
     if (err.needsLogin) showGate("登录已过期，请重新输入口令");
   } finally {
     pushing = false;
     // 上传期间又标记了新片：这次改动还没上行，补一次
-    if ((store.state.updatedAt || 0) > pushedAt) schedulePush();
+    if (editedDuringPush) schedulePush();
   }
 }
 
@@ -2015,6 +2035,7 @@ function showGate(message = "") {
   const gate = qs("#gate");
   if (!gate) return;
   gate.hidden = false;
+  mountPosterRing(qs("#gateRing"));
   document.body.classList.remove("is-booting");
   document.body.classList.add("is-gated");
   const err = qs("#gateErr");
@@ -2036,8 +2057,6 @@ function wireGate() {
   const form = qs("#gateForm");
   if (!form) return;
 
-  // 背景：随机热门海报绕成环，缓慢旋转
-  mountPosterRing(qs("#gateRing"));
   qs("#tryLocal").onclick = preview;
 
   const switchBtn = qs("#gateSwitch");
@@ -2177,6 +2196,11 @@ async function importJson(file) {
 
 function bindStore() {
   store.on(() => {
+    for (const el of qsa("#feedTrack .feed-card")) {
+      const status = store.get(el.dataset.key)?.status || "";
+      if (el.dataset.state !== status) paintCardState(el, status);
+    }
+    if (app.view === "search") renderSearchGrid();
     if (app.view === "challenge") showChallenge();
     if (app.view === "library") renderLibrary();
     if (app.view === "taste" && app.taste.graph) {
@@ -2355,14 +2379,12 @@ function bindEvents() {
         return decide(item,book.intent(key)?.direction==="want"?null:"want");
       }
       if(key.startsWith("anilist:")&&!item.features)item.features=featuresOf({...item,genreIds:[16]});
-      const result = status === "watched" && (entry?.status !== "watched" || inProgress(entry))
-        ? store.markWatched(item) : store.toggle(item, status);
+      const result = status === "watched"
+        ? (entry?.status === "watched" ? store.unmarkWatched(key) : store.markWatched(item))
+        : store.toggle(item, status);
 
       // 列表特征也可能是残缺的；复用刷片和详情弹窗的缓存与在途请求。
       if (result && result.features?.keywordState !== "complete") engine.completeEntry(result);
-
-      if (app.view === "library") renderLibrary();
-      else if (app.view === "search") renderSearchGrid();
       return;
     }
 

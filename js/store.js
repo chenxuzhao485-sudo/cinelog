@@ -227,6 +227,14 @@ export class Store {
     return this.toggle(item, STATUS.watched, {watchOnly:true});
   }
 
+  unmarkWatched(key) {
+    const entry = this.get(key);
+    if (entry?.status !== STATUS.watched) return;
+    // 撤销完成后保留观看位置，方便从片库继续。
+    if (watchState(entry) === "completed") entry.progress = {...entry.progress, state:"paused"};
+    this.clearMark(key);
+  }
+
   setProgress(item, state, position = {}) {
     const prior = this.get(item.key);
     if (!["watching", "paused", "completed"].includes(state)) return;

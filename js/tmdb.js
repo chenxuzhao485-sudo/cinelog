@@ -278,6 +278,13 @@ export class Tmdb {
   async genres() {
     const cached = readGenreCache();
     if (cached) return cached;
+    if (!this.pendingGenres) {
+      this.pendingGenres = this.fetchGenres().finally(() => { this.pendingGenres = null; });
+    }
+    return this.pendingGenres;
+  }
+
+  async fetchGenres() {
     const [movie, tv] = await Promise.all([
       this.get("/genre/movie/list", {}, { ttl: 7 * 24 * 3600 * 1000 }),
       this.get("/genre/tv/list", {}, { ttl: 7 * 24 * 3600 * 1000 }),

@@ -69,10 +69,27 @@ test("想看直接开始、暂停、恢复和完成，电影和剧集均可零�
     assert.equal(r.status,"watched");
     assert.equal(inProgress(r),false);
     assert.equal(replica.counts().inProgress,0);
-    replica.clearMark(item.key);
+    replica.unmarkWatched(item.key);
+    replica.unmarkWatched(item.key);
+    assert.deepEqual(r.progress,{...pos,state:"paused"});
+    assert.equal(r.watchedAt,0);
+    assert.equal(replica.watched().length,0);
     assert.deepEqual([r.note,r.favorite,r.rating],["留着",true,8]);
     assert.equal(b.intent(item.key).direction,"want");
   }
+});
+test("取消看过可同步，重复取消不影响后来设置的想看",()=>{
+  const s=new Store(),peer=new Store();
+  const watched=s.markWatched(film);
+  assert.match(gridCardHtml(film,{entry:watched,library:true}),/取消看过/);
+  peer.applyServer(s.exportState());
+  s.unmarkWatched(film.key);
+  assert.ok(s.exportState().removed[film.key]);
+  peer.applyServer(s.exportState());
+  assert.equal(peer.watched().length,0);
+  s.toggle(film,"wish");
+  s.unmarkWatched(film.key);
+  assert.equal(s.get(film.key).status,"wish");
 });
 test("旧版季集进度可以继续，单独记笔记、收藏、评分不自动标为已看",()=>{
   const s=new Store(),tv={...film,key:"tv:4",type:"tv",id:4};

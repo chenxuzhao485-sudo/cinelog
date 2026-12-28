@@ -63,7 +63,10 @@ test("复用片库并隔离账号，防止再次标记时删除记录",()=>{
   assert.doesNotMatch(root.innerHTML,/os-node os-done/);
   store.load("a");render();
   assert.match(root.innerHTML,/os-node os-done/);
-  store.remove(item.key);render();
+  button.dataset={unmark:item.key};
+  handlers.click({target:{closest:()=>button}});
+  assert.equal(store.get(item.key).note,"keep");
+  assert.equal(store.watched().length,0);
   assert.doesNotMatch(root.innerHTML,/os-node os-done/);
   delete globalThis.localStorage;
 });
@@ -83,7 +86,7 @@ function challengeFixture(entries=[]) {
     addEventListener:(k,v)=>handlers[k]=v,
     scrollIntoView(){}
   };
-  const fake={ns:"first",all:()=>[...data.values()],get:k=>data.get(k),markWatched:item=>data.set(item.key,{key:item.key,status:"watched"})};
+  const fake={ns:"first",all:()=>[...data.values()],get:k=>data.get(k),unmarkWatched:k=>data.delete(k),markWatched:item=>data.set(item.key,{key:item.key,status:"watched"})};
   const render=mountChallenge(root,fake,()=>{});
   const click=dataset=>handlers.click({target:{closest:()=>({dataset,closest:()=>null,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
   render();
@@ -111,6 +114,10 @@ test("本届只展示一张主票，切换影片时保留片带，标记看过�
   render();
   click({mode:true});
   assert.match(root.innerHTML,/os-grid/);
+  assert.ok(root.innerHTML.includes('data-unmark="'+all[3].item.key+'"'));
+  click({unmark:all[3].item.key});
+  assert.match(root.innerHTML,/progress max="10" value="0"/);
+  click({mark:all[3].item.key});
   click({mode:true});
   assert.match(root.innerHTML,/os-stage is-torn/);
   assert.doesNotMatch(root.innerHTML,/os-stub|is-tearing/);
@@ -133,8 +140,10 @@ test("按届解锁金像、撤销和跨届继续",()=>{
   assert.match(slot.innerHTML,/最佳影片《一战再战》/);
   assert.match(slot.innerHTML,/第 97 届，2025 年，未解锁/);
   click({go:"0"});
-  data.delete(all[0].item.key);
-  render();
+  assert.match(root.innerHTML,/取消看过/);
+  click({unmark:all[0].item.key});
+  assert.match(root.innerHTML,/progress max="10" value="9"/);
+  assert.match(root.innerHTML,/os-stub/);
   assert.doesNotMatch(root.innerHTML,/class="os-win/);
   assert.match(root.innerHTML,/奖杯柜 · 0/);
   assert.match(root.innerHTML,/还差 1 部/);

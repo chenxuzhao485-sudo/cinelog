@@ -206,15 +206,17 @@ export class FeedEngine {
         for (const id of e.features?.genres || []) curiosity.add(String(id));
       }
       const profile = tasteVector(taste);
-      const genreIds = (await this.safe(() => this.tmdb.genres(), null)) || { movie: [], tv: [] };
+      // 主候选只依赖已有口味，无需等分类名称。探索和推荐理由仍使用同一份分类。
+      const genres = this.safe(() => this.tmdb.genres(), null);
+      const [rawCandidates, genreData, exploreCards] = await Promise.all([
+        this.collect(taste),
+        genres,
+        genres.then(g => this.buildExploreCards(taste, g, limit)),
+      ]);
+      const genreIds = genreData || { movie: [], tv: [] };
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
       const names = buildNamesIndex(entries, genreName);
 
-      // 主候选和探索候选并发拉，别串行等两次往返
-      const [rawCandidates, exploreCards] = await Promise.all([
-        this.collect(taste),
-        this.buildExploreCards(taste, names, limit),
-      ]);
       const unseen = rawCandidates.filter(item => !seenRecently(item.key));
       const candidates = this.policy ? await this.policy.select(unseen,this.details,limit) : unseen;
       const audience=ranker?.audience();
@@ -351,10 +353,9 @@ export class FeedEngine {
   }
 
   /** 探索位：挑几个你几乎没看过的类型，按质量+新鲜度挑片 */
-  async buildExploreCards(taste, names, limit) {
+  async buildExploreCards(taste, g, limit) {
     if (!taste?.samples) return [];
     if (!this.allGenres.length) {
-      const g = await this.safe(() => this.tmdb.genres(), null);
       if (g) this.allGenres = [...(g.movie || []), ...(g.tv || [])];
     }
     if (!this.allGenres.length) return [];

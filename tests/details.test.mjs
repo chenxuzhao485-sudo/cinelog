@@ -14,6 +14,26 @@ const raw = (id, kw = fixtures[2].keywords) => ({
   credits: { cast: [{ id: 12, name: "演员" }], crew: [{ id: 13, name: "主创", job: "Director" }] },
 });
 const detail = ({ id, type }) => normalizeDetails(raw(id), type);
+test("首屏分类请求去重，主候选不等分类返回，失败后可重试",async()=>{
+  const tmdb=new Tmdb("test");
+  let calls=0,release,started=false;
+  const wait=new Promise(resolve=>{release=resolve;});
+  tmdb.get=async()=>{calls++;await wait;return {genres:[]};};
+  const first=tmdb.genres();
+  const engine=new FeedEngine({tmdb,store:new Store()});
+  engine.collect=async()=>{started=true;return [item(2832)];};
+  const filling=engine.fill(8,{quick:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(started,true);
+  assert.equal(calls,2);
+  release();
+  await first;
+  assert.equal((await filling)[0].item.key,"movie:2832");
+  tmdb.get=async()=>{throw Error("offline");};
+  await assert.rejects(tmdb.genres(),/offline/);
+  tmdb.get=async()=>({genres:[{id:53,name:"惊悚"}]});
+  assert.equal((await tmdb.genres()).movie[0].id,53);
+});
 function setup(fetchBatch, extra = {}) {
   const tmdb = { genres: async () => ({ movie: [], tv: [] }), detailsBatch: fetchBatch, ...extra };
   const store = new Store();

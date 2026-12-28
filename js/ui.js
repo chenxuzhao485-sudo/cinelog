@@ -88,7 +88,7 @@ export function feedDecision(book, item, action) {
   return action === "want" && book.intent(item.key)?.direction === "want" ? null : action;
 }
 
-export function feedCardHtml(card, { genreName = {} } = {}) {
+export function feedCardHtml(card, { genreName = {}, first = false } = {}) {
   const item = card.item;
   const genres = genreNamesOf(item, genreName);
   const kicker = [kindLabel(item), item.year || "", runtimeLabel(item)]
@@ -108,7 +108,7 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
   return `
 <article class="feed-card" data-key="${escapeHtml(item.key)}" data-act="detail">
   <div class="feed-card__bg">
-    ${item.backdrop ? `<img src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}"${backdropSrcset(item.backdrop)} alt="" decoding="async" onerror="this.closest('.feed-card').querySelector('.feed-card__poster').hidden=false" />` : ""}
+    ${item.backdrop ? `<img ${first?'fetchpriority="high"':'loading="lazy"'} src="${escapeHtml(img.backdrop(item.backdrop, "w1280"))}"${backdropSrcset(item.backdrop)} alt="" decoding="async" onerror="this.closest('.feed-card').querySelector('.feed-card__poster').hidden=false" />` : ""}
   </div>
   <div class="feed-card__inner">
     <div class="feed-card__poster" ${item.backdrop ? "hidden" : ""}>
@@ -176,7 +176,7 @@ export function gridCardHtml(item, { entry = null, genreName = {}, library = fal
     ${item.poster ? `<img src="${escapeHtml(img.poster(item.poster, "w342"))}" alt="${escapeHtml(item.title)} 海报" loading="lazy" onerror="this.classList.add('broken')" />` : ""}
     <div class="card__badges">${badges.join("")}</div>
     <div class="card__actions">
-      <button class="mini-btn" data-act="watched" data-on="${entry?.status === "watched" ? 1 : 0}" type="button">已看</button>
+      <button class="mini-btn" data-act="watched" data-on="${entry?.status === "watched" ? 1 : 0}" type="button">${entry?.status === "watched" ? "取消看过" : "看过"}</button>
       <button class="mini-btn" data-act="wish" data-on="${entry?.status === "wish" ? 1 : 0}" type="button">想看</button>
     </div>
   </div>

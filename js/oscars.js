@@ -32,8 +32,8 @@ function filmList(edition,seen) {
             <strong>${esc(item.title)}</strong>
             <small>第 ${level} 关 · ${item.year}</small>
           </button>
-          <button type="button" class="os-mark" ${done?'data-open="'+item.key+'"':'data-mark="'+item.key+'"'}
-            aria-label="${esc(item.title)}，${done?"已看，查看详情":"标记看过"}">${done?"✓ 已看":"标记看过"}</button>
+          <button type="button" class="os-mark" ${done?'data-unmark="'+item.key+'"':'data-mark="'+item.key+'"'}
+            aria-label="${esc(item.title)}，${done?"取消看过":"标记看过"}">${done?"取消看过":"标记看过"}</button>
         </article>`;
       }).join("")}</div>`;
 }
@@ -80,7 +80,9 @@ function ticketPrint(film,done,tear,next,finished) {
             <p class="os-original">${esc(item.original)}</p>
           </div>
           <div class="os-number"><span>NO. ${serial}</span>${done?`<span class="os-watched" role="status">${check} 票根已收藏</span>`:""}</div>
-          <div class="os-actions">${action}<button type="button" data-open="${item.key}">详情</button></div>
+          <div class="os-actions">${action}<button type="button" data-open="${item.key}">详情</button>
+            ${done?`<button type="button" data-unmark="${item.key}">取消看过</button>`:""}
+          </div>
         </div>
       </div>
       ${!done||tear?`<div class="os-stub" aria-hidden="true"><span>ADMIT ONE</span><i></i></div>`:""}
@@ -264,12 +266,18 @@ export function mountChallenge(root,store,toast) {
     }else if(d.go!==undefined){
       button.closest("dialog")?.close();
       choose(Number(d.go));
-    }else if(d.mark){
-      const film=byKey.get(d.mark);
-      if(!film||e.detail>1||store.get(film.item.key)?.status==="watched")return;
+    }else if(d.mark || d.unmark){
+      const film=byKey.get(d.mark || d.unmark);
+      if(!film||e.detail>1||Boolean(d.unmark)!==(store.get(film.item.key)?.status==="watched"))return;
       const index=editions.findIndex(e=>e.number===film.number);
       selected=index;
       focus=film.item.key;
+      if(d.unmark){
+        store.unmarkWatched(film.item.key);
+        render();
+        root.querySelector(`[data-mark="${film.item.key}"]`)?.focus({preventScroll:true});
+        return;
+      }
       store.markWatched(film.item);
       render();
       const completed=editions[index].films.every(f=>store.get(f.item.key)?.status==="watched");

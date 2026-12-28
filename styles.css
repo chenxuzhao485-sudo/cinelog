@@ -1477,7 +1477,7 @@ button:focus-visible, summary:focus-visible, .card:focus-visible {outline:3px so
   .card__meta {font-size:11px;gap:4px}
   .card__title {font-size:14px}
 }
-@media(max-width:415px){
+@media(max-width:450px){
   .feed-card__rail .rail-btn {flex-direction:column;gap:2px;min-height:54px;font-size:12px;border-radius:17px}
   .feed-card__rail .rail-btn svg {width:18px;height:18px}
 }
@@ -1734,7 +1734,9 @@ body:not(:has(#view-feed:not([hidden]))) #btnFeedRefresh {display:none}
 .os-open strong {margin:10px 0 4px;font-size:16px}
 .os-open small {font-size:13px;color:var(--muted)}
 #view-challenge .os-mark {width:100%;font-size:14px;background:#ffffff0f;margin-top:12px}
-#view-challenge .os-mark[data-open] {color:var(--gold)}
+#view-challenge .os-mark[data-unmark] {color:var(--gold)}
+#view-challenge .is-torn .os-actions {gap:6px}
+#view-challenge .is-torn .os-actions button {white-space:nowrap;padding-inline:7px;flex:auto}
 @media(hover:hover){
   #view-challenge .os-node:hover {opacity:1}
   #view-challenge .os-prize:hover,#view-challenge .os-controls button:enabled:hover,#view-challenge .os-mark:hover {background:#ffffff18}

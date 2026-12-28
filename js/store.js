@@ -9,7 +9,37 @@ import { isAnimeEntry } from "./kind.js";
 const LS_KEY = "cinelog.state.v2";
 const VERSION = 2;
 
-export const STATUS = { watched: "watched", wish: "wish", skipped: "skipped" };
+export const STATUS = { watched: "watched", wish: "wish", skipped: "skipped", record: "record" };
+
+export function watchState(entry) {
+  const p = entry?.progress;
+  return p?.state || (entry?.type === "tv" && p?.episode > 0 ? "watching" : "");
+}
+
+export function inProgress(entry) {
+  return ["watching", "paused"].includes(watchState(entry));
+}
+
+function normalizeProgress(p, type) {
+  if (!p || typeof p !== "object") return null;
+  const count = n => Number.isSafeInteger(Number(n)) ? Math.max(0, Number(n)) : 0;
+  const series = {season: count(p.season), episode: count(p.episode)};
+  if (!["watching","paused","completed"].includes(p.state)) return series;
+  return type === "tv" ? {...series, season: series.season || 1, state:p.state}
+    : {minutes:count(p.minutes), state:p.state};
+}
+
+// 旧客户端会把未知状态当作看过。单独的进度、笔记等记录使用 mediaType，
+// 让旧客户端按原有缺字段规则跳过，服务端仍按 key 和 updatedAt 合并。
+function forStorage(state) {
+  const items = {...state.items};
+  for (const [key, entry] of Object.entries(items)) {
+    if (entry.status !== STATUS.record) continue;
+    const {type, ...rest} = entry;
+    items[key] = {...rest, mediaType:type};
+  }
+  return {...state, items};
+}
 
 export function emptyState() {
   return {
@@ -121,7 +151,7 @@ export class Store {
 
   save() {
     this.state.updatedAt = Date.now();
-    storage.set(this.lsKey(), this.state);
+    storage.set(this.lsKey(), forStorage(this.state));
     this.emit();
   }
 
@@ -157,8 +187,11 @@ export class Store {
     return Boolean(this.state.items[key]);
   }
 
-  all() {
-    return Object.values(this.state.items);
+  all({feedbackOnly = false} = {}) {
+    const rows = Object.values(this.state.items);
+    // 历史看过仍按原规则解释。新标记的观看事实本身不进入喜好样本。
+    return feedbackOnly ? rows.filter(e => e.status !== STATUS.record &&
+      (!e.watchOnly || e.rating > 0 || e.favorite)) : rows;
   }
 
   byStatus(status) {
@@ -169,19 +202,60 @@ export class Store {
     return this.all().filter((e) => e.status === STATUS.watched);
   }
 
-  tastingEntries() {
-    // 看过的一定参与画像；想看的权重低一些（在 reco.entryWeight 里处理）
-    return this.all().filter((e) => e.status === STATUS.watched || e.status === STATUS.wish);
+  tastingEntries(options) {
+    // 影谱保留观看事实，推荐种子另行要求反馈。
+    return this.all(options).filter((e) => e.status === STATUS.watched || e.status === STATUS.wish);
+  }
+
+  saveLog(item, patch) {
+    const prior = this.get(item.key);
+    if (!prior || prior.status === STATUS.record) {
+      const {rating, note, favorite, progress} = {...prior, ...patch};
+      if (!rating && !note && !favorite && !progress) {
+        if (prior) this.remove(item.key);
+        return null;
+      }
+    }
+    if (prior) return this.update(item.key, patch);
+    return this.toggle(item, STATUS.record, patch);
+  }
+
+  markWatched(item) {
+    const entry = this.get(item.key);
+    if (inProgress(entry)) return this.setProgress(item, "completed");
+    if (entry?.status === STATUS.watched) return entry;
+    return this.toggle(item, STATUS.watched, {watchOnly:true});
+  }
+
+  setProgress(item, state, position = {}) {
+    const prior = this.get(item.key);
+    if (!["watching", "paused", "completed"].includes(state)) return;
+    const progress = normalizeProgress({...prior?.progress, ...position, state}, item.type);
+    if (state === "completed") {
+      if (prior?.status === STATUS.watched) return this.update(item.key, {progress});
+      return this.toggle(item, STATUS.watched, {progress, watchOnly:true});
+    }
+    return this.saveLog(item, {progress});
+  }
+
+  clearMark(key) {
+    const entry = this.get(key);
+    if (!entry) return;
+    if (entry.rating || entry.favorite || entry.note || entry.progress) {
+      this.update(key, {status:STATUS.record, watchedAt:0, watchOnly:undefined});
+    } else this.remove(key);
   }
 
   /** 标记状态；重复点同一状态视为取消 */
-  toggle(item, status) {
+  toggle(item, status, initial = {}) {
     const existing = this.get(item.key);
     if (existing) {
       if (existing.status === status) {
-        this.remove(item.key);
+        this.clearMark(item.key);
         return null;
       }
+      Object.assign(existing, initial);
+      if (status !== STATUS.watched) delete existing.watchOnly;
       existing.status = status;
       existing.updatedAt = Date.now();
       if (status === STATUS.watched && !existing.watchedAt) existing.watchedAt = Date.now();
@@ -210,6 +284,7 @@ export class Store {
       addedAt: now,
       watchedAt: status === STATUS.watched ? now : 0,
       updatedAt: now,
+      ...initial,
     };
     fillEntryGeo(entry, item);
     this.state.items[item.key] = entry;
@@ -279,7 +354,7 @@ export class Store {
     const watched = all.filter((e) => e.status === STATUS.watched);
     const wish = all.filter((e) => e.status === STATUS.wish);
     const skipped = all.filter((e) => e.status === STATUS.skipped);
-    const inProgress = watched.filter((e) => e.type === "tv" && e.progress && e.progress.episode > 0);
+    const progressing = all.filter(inProgress);
     const rated = watched.filter((e) => e.rating > 0);
     const avg = rated.length ? rated.reduce((s, e) => s + e.rating, 0) / rated.length : 0;
     const genreCount = new Map();
@@ -302,7 +377,7 @@ export class Store {
       watched: watched.length,
       wish: wish.length,
       skipped: skipped.length,
-      inProgress: inProgress.length,
+      inProgress: progressing.length,
       rated: rated.length,
       avgRating: Math.round(avg * 10) / 10,
       genres: [...genreCount.entries()].sort((a, b) => b[1] - a[1]),
@@ -311,7 +386,7 @@ export class Store {
   }
 
   exportState() {
-    return JSON.parse(JSON.stringify(this.state));
+    return JSON.parse(JSON.stringify(forStorage(this.state)));
   }
 
   importState(data, { mode = "merge" } = {}) {
@@ -372,7 +447,7 @@ export class Store {
 
   markSynced(at = Date.now()) {
     this.state.lastSyncAt = at;
-    storage.set(this.lsKey(), this.state);
+    storage.set(this.lsKey(), forStorage(this.state));
     this.emit();
   }
 }
@@ -398,13 +473,14 @@ function normalizeState(raw) {
 
   const items = raw.items && typeof raw.items === "object" ? raw.items : {};
   for (const [key, entry] of Object.entries(items)) {
-    if (!entry || typeof entry !== "object" || !entry.key || !entry.type || !entry.id) continue;
-    const status = [STATUS.watched, STATUS.wish, STATUS.skipped].includes(entry.status)
+    const type = entry?.type || (entry?.status === STATUS.record && entry.mediaType);
+    if (!entry || typeof entry !== "object" || !entry.key || !type || !entry.id) continue;
+    const status = Object.values(STATUS).includes(entry.status)
       ? entry.status
       : STATUS.watched;
     state.items[key] = {
       key: entry.key,
-      type: entry.type === "tv" ? "tv" : "movie",
+      type: type === "tv" ? "tv" : "movie",
       id: entry.id,
       title: String(entry.title || "未命名"),
       original: String(entry.original || ""),
@@ -415,10 +491,8 @@ function normalizeState(raw) {
       rating: Math.min(10, Math.max(0, Number(entry.rating) || 0)),
       note: String(entry.note || "").slice(0, 5000),
       favorite: Boolean(entry.favorite),
-      progress:
-        entry.progress && typeof entry.progress === "object"
-          ? { season: Number(entry.progress.season) || 0, episode: Number(entry.progress.episode) || 0 }
-          : null,
+      progress: normalizeProgress(entry.progress, type),
+      ...(entry.watchOnly === true && status === STATUS.watched ? {watchOnly:true} : {}),
       features: entry.features && typeof entry.features === "object" ? entry.features : null,
       addedAt: Number(entry.addedAt) || Date.now(),
       watchedAt: Number(entry.watchedAt) || 0,

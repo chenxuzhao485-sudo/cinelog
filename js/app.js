@@ -1,6 +1,6 @@
 /* 主逻辑：路由、刷片、片库、搜索、详情、设置、云同步 */
 
-import { featuresOf, store } from "./store.js";
+import { featuresOf, store, inProgress, watchState } from "./store.js";
 import { Tmdb, img } from "./tmdb.js";
 import { FeedEngine } from "./feed.js";
 import * as api from "./api.js";
@@ -100,6 +100,7 @@ function decide(item,value) {
 
 function gridEntry(key) {
   const entry=store.get(key);
+  if (inProgress(entry)) return entry;
   const decision=book?.intent(key)?.direction;
   if (decision==="want" && entry?.status!=="watched") return {...entry,status:"wish"};
   if (decision && entry?.status==="wish") return null;
@@ -701,7 +702,7 @@ function renderFeedBatch(cards, { reset = false } = {}) {
 
 function updateFeedHint() {
   const hint = qs("#feedHint");
-  const counts = store.counts(book?.library(store.all()) || store.all());
+  const counts = store.counts(libraryEntries());
   if (!hint) return;
   if (counts.watched === 0) {
     hint.textContent = "先刷几部，点「看过」—— 越刷越准";
@@ -805,7 +806,7 @@ function paintCardState(el, status) {
   const decision = book?.intent(el.dataset.key)?.direction ?? ({ wish: "want", skipped: "dislike" })[status];
   el.dataset.state = status || "";
   for (const btn of qsa(".rail-btn", el)) {
-    btn.setAttribute("aria-pressed", String(decision === btn.dataset.act));
+    btn.setAttribute("aria-pressed", String(btn.dataset.act === "watched" ? status === "watched" : decision === btn.dataset.act));
   }
 }
 
@@ -814,11 +815,16 @@ function markCard(el, action) {
   const key = el.dataset.key;
   const card = app.feed.cards.find((c) => c.item.key === key);
   if (!card) return;
-  const value = feedDecision(book, card.item, action);
+  const watched = action === "watched";
+  const value = watched ? "watched" : feedDecision(book, card.item, action);
   if (value === undefined) return;
   const next = el.nextElementSibling;
   const features = card.features || (card.details ? featuresOf(card.details) : null);
-  decide({ ...(card.details || card.item), key, features }, value);
+  const item = { ...(card.details || card.item), key, features };
+  if (watched) {
+    const entry = store.markWatched(item);
+    if (entry.features?.keywordState !== "complete") engine.completeEntry(entry);
+  } else decide(item, value);
   // 不想看可能同时移除前面已标想看的卡片，按原来的下一张定位，避免跨片。
   if (!el.isConnected) {
     if (next?.isConnected) next.scrollIntoView({ behavior: "instant", block: "start" });
@@ -891,14 +897,27 @@ function pagerHtml(cur, total) {
   ].join("");
 }
 
+function libraryEntries() {
+  const entries = store.all();
+  if (!book) return entries;
+  // 进度优先显示，保留已有的单片意图，不重复占用想看片单。
+  return book.library(entries.map(e => {
+    if (e.status === "watched") return e;
+    if (inProgress(e)) return {...e, status:"record"};
+    if (e.status === "record" && book.intent(e.key)?.direction === "want") return {...e, status:"wish"};
+    return e;
+  }));
+}
+
 function visibleLibraryEntries(entries) {
   const { tab, type, genre, sort, q } = app.library;
   let list = entries;
 
-  if (tab === "overview") list = list.filter(e=>["wish","watched"].includes(e.status));
+  if (tab === "overview") list = list.filter(e=>e.status !== "skipped");
   else if (tab === "watched") list = list.filter((e) => e.status === "watched");
   else if (tab === "wish") list = list.filter((e) => e.status === "wish");
-  else if (tab === "progress") list = list.filter((e) => e.status === "watched" && e.type === "tv");
+  else if (tab === "progress") list = list.filter(inProgress);
+  else if (tab === "records") list = list.filter(e=>e.status==="record" && !inProgress(e));
 
   if (type === "anime") list = list.filter((e) => isAnimeEntry(e));
   else if (type === "movie") list = list.filter((e) => e.type === "movie");
@@ -922,7 +941,8 @@ function visibleLibraryEntries(entries) {
 }
 
 function renderLibrary() {
-  const entries=distinctEntries(book?.library(store.all()) || store.all());
+  const entries=distinctEntries(libraryEntries());
+  qs('#libSeg [data-lib="records"]').hidden = !entries.some(e=>e.status==="record" && !inProgress(e)) && app.library.tab!=="records";
   const counts = store.counts(entries);
   qs("#libSummary").textContent = `观影足迹　看过 ${counts.watched} 部 · 想看 ${counts.wish} 部`;
   qs("#libStats").innerHTML = statsHtml(counts, app.genreName);
@@ -934,11 +954,11 @@ function renderLibrary() {
   grid.classList.toggle("shelves", app.library.tab === "overview");
   if (list.length && app.library.tab === "overview") {
     empty.hidden = true;
-    const watching = e => e.status === "watched" && e.type === "tv" && e.progress?.episode > 0;
     const rows = [
-      ["progress","追剧中",list.filter(watching)],
+      ["progress","在看",list.filter(inProgress)],
       ["wish","想看",list.filter(e => e.status === "wish")],
-      ["watched","看过",list.filter(e => e.status === "watched" && !watching(e))]
+      ["watched","看过",list.filter(e => e.status === "watched" && !inProgress(e))],
+      ["records","其他记录",list.filter(e => e.status === "record" && !inProgress(e))]
     ];
     grid.replaceChildren();
     for (const [tab,title,entries] of rows) {
@@ -947,7 +967,7 @@ function renderLibrary() {
       section.innerHTML = '<h2>'+title+'<button type="button">查看全部 ›</button></h2><div class="shelf"></div>';
       section.querySelector("button").onclick = () => qs('#libSeg [data-lib="'+tab+'"]').click();
       section.querySelector(".shelf").innerHTML = entries.slice(0,10).map(entry =>
-        gridCardHtml(remember(toItem(entry)),{entry,genreName:app.genreName})).join("");
+        gridCardHtml(remember(toItem(entry)),{entry,genreName:app.genreName,library:true})).join("");
       grid.append(section);
     }
     return;
@@ -975,7 +995,7 @@ function renderLibrary() {
   grid.innerHTML = slice
     .map((entry) => {
       const item = remember(toItem(entry));
-      return gridCardHtml(item, { entry, genreName: app.genreName });
+      return gridCardHtml(item, { entry, genreName: app.genreName, library:true });
     })
     .join("");
 
@@ -1401,7 +1421,7 @@ function wireDetail(details) {
     const decision=book?.intent(details.key)?.direction;
     for (const btn of qsa("[data-status]", box)) {
       if (btn.dataset.status === "clear") {
-        btn.hidden = !status && !decision;
+        btn.hidden = (!status || status==="record") && !decision;
         btn.textContent=decision?"清除意图":"清除标记";
         continue;
       }
@@ -1410,12 +1430,19 @@ function wireDetail(details) {
       btn.dataset.on = active ? "1" : "0";
       btn.setAttribute("aria-pressed", String(active));
     }
+    const state = watchState(entry);
+    const favorite = qs("[data-favorite]", box);
+    favorite.dataset.on = entry?.favorite ? "1" : "0";
+    favorite.setAttribute("aria-pressed", String(!!entry?.favorite));
+    favorite.textContent = entry?.favorite ? "已收藏" : "收藏";
+    qs("[data-watch-label]",box).textContent = ({watching:"在看",paused:"已暂停",completed:"已完成"})[state] || "进度";
+    qs("[data-watch]",box).textContent = state==="watching" ? "暂停观看" : state==="paused" ? "恢复观看" : "开始观看";
+    qs("[data-complete]",box).hidden = !inProgress(entry);
+    qs("[data-position]",box).hidden = !inProgress(entry);
     const rating = qs("[data-rating]", box);
     const num = qs("[data-rating-num]", box);
     if (rating) rating.value = entry?.rating || 0;
     if (num) num.textContent = entry?.rating > 0 ? `${entry.rating} 分` : "未评";
-    const note = qs("[data-note]", box);
-    if (note && document.activeElement !== note) note.value = entry?.note || "";
   };
 
   refreshEntry();
@@ -1430,13 +1457,14 @@ function wireDetail(details) {
           refreshEntry();
           return;
         }
-        if (entry) store.remove(details.key);
+        if (entry) store.clearMark(details.key);
         refreshEntry();
         toast("已清除标记");
         return;
       }
       if (status==="wish" || status==="skipped") decide(detailItem(),status==="wish"?"want":"dislike");
-      else if (entry?.status !== status) store.toggle(detailItem(), status);
+      else if (status==="watched" && inProgress(entry)) return saveProgress("completed");
+      else if (status==="watched") store.markWatched(detailItem());
       refreshEntry();
       return;
     }
@@ -1461,8 +1489,7 @@ function wireDetail(details) {
       if (num) num.textContent = rating.value > 0 ? `${rating.value} 分` : "未评";
     });
     rating.addEventListener("change", () => {
-      if (!store.get(details.key)) store.toggle(detailItem(), "watched");
-      store.update(details.key, { rating: Number(rating.value) });
+      store.saveLog(detailItem(), { rating: Number(rating.value) });
       refreshEntry();
       toast("评分已保存", "ok");
     });
@@ -1470,29 +1497,34 @@ function wireDetail(details) {
 
   const note = qs("[data-note]", box);
   if (note) {
-    note.addEventListener(
-      "input",
-      debounce(() => {
-        if (!store.get(details.key)) store.toggle(detailItem(), "watched");
-        store.update(details.key, { note: note.value });
-        refreshEntry();
-      }, 600),
-    );
+    const owner = store.ns;
+    const saveNote = () => {
+      if (store.ns === owner && note.value !== (store.get(details.key)?.note || ""))
+        store.saveLog(detailItem(), {note:note.value});
+    };
+    const later = debounce(saveNote, 600);
+    note.addEventListener("input", later);
+    note.addEventListener("change", () => { later.cancel(); saveNote(); });
   }
 
-  const season = qs("[data-season]", box);
-  const episode = qs("[data-episode]", box);
-  const saveProgress = () => {
-    if (!store.get(details.key)) store.toggle(detailItem(), "watched");
-    store.update(details.key, {
-      progress: { season: Number(season?.value) || 1, episode: Number(episode?.value) || 0 },
-    });
-    const entry = store.get(details.key);
+  qs("[data-favorite]",box).onclick = () => {
+    store.saveLog(detailItem(), {favorite:!store.get(details.key)?.favorite});
     refreshEntry();
-    toast(`追剧进度：S${entry.progress.season}E${entry.progress.episode}`, "ok");
   };
-  if (season) season.addEventListener("change", saveProgress);
-  if (episode) episode.addEventListener("change", saveProgress);
+  const saveProgress = state => {
+    const fields = qsa("[data-position] input",box);
+    if (!fields.every(field=>field.reportValidity())) return;
+    const position = details.type==="tv"
+      ? {season:Number(fields[0].value)||1,episode:Number(fields[1].value)||0}
+      : {minutes:Number(fields[0].value)||0};
+    store.setProgress(detailItem(),state,position);
+    refreshEntry();
+    toast(({watching:"已保存到「在看」",paused:"已暂停，进度已保留",completed:"已标记为看过"})[state],"ok");
+  };
+  const current = () => watchState(store.get(details.key));
+  qs("[data-watch]",box).onclick = () => saveProgress(current()==="watching" ? "paused" : "watching");
+  qs("[data-complete]",box).onclick = () => saveProgress("completed");
+  qs("[data-save-position]",box).onclick = () => saveProgress(current()==="paused" ? "paused" : "watching");
 }
 
 /* ============================ 口味星系 ============================ */
@@ -1723,7 +1755,7 @@ async function openPerson(personId) {
 /* ============================ 设置 ============================ */
 
 function settingsHtml() {
-  const counts = store.counts(book?.library(store.all()) || store.all());
+  const counts = store.counts(libraryEntries());
   const loggedIn = Boolean(api.getToken()) && Boolean(api.getUser());
   return `
 <div class="settings prefs">
@@ -2312,11 +2344,19 @@ function bindEvents() {
 
       const status = mini.dataset.act === "wish" ? "wish" : "watched";
       const item = { ...base, key, features: entry?.features || base.features || null };
+      if (mini.dataset.act === "progress") {
+        const previous = watchState(entry);
+        const pause = previous === "watching";
+        store.setProgress(item, pause ? "paused" : "watching");
+        toast(pause ? "已暂停，进度已保留" : previous === "paused" ? "已恢复观看" : "已加入「在看」", "ok");
+        return;
+      }
       if (status==="wish" && (entry?.status!=="wish" || book.intent(key))) {
         return decide(item,book.intent(key)?.direction==="want"?null:"want");
       }
       if(key.startsWith("anilist:")&&!item.features)item.features=featuresOf({...item,genreIds:[16]});
-      const result = store.toggle(item, status);
+      const result = status === "watched" && (entry?.status !== "watched" || inProgress(entry))
+        ? store.markWatched(item) : store.toggle(item, status);
 
       // 列表特征也可能是残缺的；复用刷片和详情弹窗的缓存与在途请求。
       if (result && result.features?.keywordState !== "complete") engine.completeEntry(result);
@@ -2354,8 +2394,8 @@ function bindEvents() {
       const i = cards.indexOf(current);
       const prev = cards[Math.max(0, i - 1)];
       prev?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else if (["1", "2", "3"].includes(event.key)) {
-      const map = { 1: "want", 2: "dislike", 3: "undecided" };
+    } else if (["1", "2", "3", "4"].includes(event.key) && !event.repeat) {
+      const map = { 1: "want", 2: "dislike", 3: "watched", 4: "undecided" };
       markCard(current, map[event.key]);
     }
   });

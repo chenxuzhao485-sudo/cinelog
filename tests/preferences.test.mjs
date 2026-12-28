@@ -1,20 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Preferences, FeedPolicy, eligibility, choices} from "../js/preferences.js";
-import {Store} from "../js/store.js";
+import {Store,inProgress,watchState} from "../js/store.js";
 import {FeedEngine} from "../js/feed.js";
 import {progress,editions} from "../js/oscars.js";
-import {feedCardHtml,feedDecision} from "../js/ui.js";
+import {feedCardHtml,feedDecision,gridCardHtml} from "../js/ui.js";
 
 const film={key:"movie:111083",id:111083,type:"movie",title:"尸体",genreIds:[80,9648]};
 const book=()=>Object.assign(new Preferences("test"),{ready:true});
-test("刷片只展示三种选择，直接沿用五态意图及原始强度",()=>{
+test("刷片四个操作，观看事实与五态意图分开",()=>{
   const html=feedCardHtml({item:film});
   const actions=[...html.matchAll(/<button [^>]*data-act="([^"]+)"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/g)];
-  assert.equal((html.match(/<button /g)||[]).length,3);
-  assert.deepEqual(actions.map(m=>m.slice(1)),[["want","想看"],["dislike","不想看"],["undecided","不知道"]]);
+  assert.equal((html.match(/<button /g)||[]).length,4);
+  assert.deepEqual(actions.map(m=>m.slice(1)),[["want","想看"],["dislike","不想看"],["watched","看过"],["undecided","不知道"]]);
   const b=book();
-  for(const [i,[,action]] of actions.entries()){
+  for(const [i,[,action]] of actions.filter(m=>m[1]!=="watched").entries()){
     b.decide(film,feedDecision(b,film,action));
     assert.equal(b.intents.length,1);
     assert.equal(b.intent(film.key).direction,action);
@@ -22,6 +22,69 @@ test("刷片只展示三种选择，直接沿用五态意图及原始强度",()=
   }
   assert.deepEqual(b.suggestions(),[]);
   assert.equal(eligibility(b,film),"allow");
+});
+test("新看过不增加喜好信号，保留原记录解释和后续评分",()=>{
+  const s=new Store(),b=book();
+  const entry=s.markWatched(film);
+  assert.equal(entry.favorite,false);
+  assert.equal(entry.rating,0);
+  assert.equal(s.markWatched(film),entry);
+  assert.equal(s.watched().length,1);
+  assert.equal(b.intent(film.key),null);
+  const replica=new Store();
+  replica.applyServer(s.exportState());
+  assert.equal(replica.all({feedbackOnly:true}).length,0);
+  assert.equal(replica.tastingEntries({feedbackOnly:true}).length,0);
+  replica.saveLog(film,{rating:8});
+  assert.equal(replica.all({feedbackOnly:true}).length,1);
+  const legacy=s.exportState();
+  delete legacy.items[film.key].watchOnly;
+  s.importState(legacy,{mode:"replace"});
+  assert.equal(s.all({feedbackOnly:true}).length,1);
+});
+test("想看直接开始、暂停、恢复和完成，电影和剧集均可零进度开始",()=>{
+  for (const item of [film,{...film,key:"tv:8",id:8,type:"tv"},{...film,key:"anilist:9",type:"tv",id:9}]){
+    const s=new Store(),b=book();
+    b.decide(item,"want");
+    const wish=b.library([])[0];
+    assert.match(gridCardHtml(item,{entry:wish,library:true}),/开始观看/);
+    const entry=s.setProgress(item,"watching");
+    assert.equal(entry.watchedAt,0);
+    assert.equal(s.counts().inProgress,1);
+    assert.equal(s.counts().watched,0);
+    assert.equal(s.all({feedbackOnly:true}).length,0);
+    const pos=item.type==="tv"?{season:2,episode:7}:{minutes:37};
+    s.setProgress(item,"paused",pos);
+    s.saveLog(item,{note:"留着",favorite:true,rating:8});
+    const replica=new Store();
+    const data=s.exportState();
+    assert.equal(data.items[item.key].type,undefined);
+    replica.applyServer(data);
+    const r=replica.get(item.key);
+    assert.equal(watchState(r),"paused");
+    assert.match(gridCardHtml(item,{entry:r,library:true}),/恢复观看/);
+    replica.setProgress(item,"watching");
+    assert.deepEqual(r.progress,{...pos,state:"watching"});
+    replica.markWatched(item);
+    assert.equal(r.status,"watched");
+    assert.equal(inProgress(r),false);
+    assert.equal(replica.counts().inProgress,0);
+    replica.clearMark(item.key);
+    assert.deepEqual([r.note,r.favorite,r.rating],["留着",true,8]);
+    assert.equal(b.intent(item.key).direction,"want");
+  }
+});
+test("旧版季集进度可以继续，单独记笔记、收藏、评分不自动标为已看",()=>{
+  const s=new Store(),tv={...film,key:"tv:4",type:"tv",id:4};
+  s.importState({items:{[tv.key]:{...tv,status:"watched",progress:{season:1,episode:5}}}});
+  assert.equal(inProgress(s.get(tv.key)),true);
+  s.setProgress(tv,"paused");
+  assert.equal(s.get(tv.key).progress.episode,5);
+  s.markWatched(tv);
+  assert.equal(inProgress(s.get(tv.key)),false);
+  s.saveLog(film,{note:"笔记",favorite:true,rating:8});
+  assert.equal(s.get(film.key).watchedAt,0);
+  assert.equal(s.watched().length,1);
 });
 test("旧意图不随渲染改变，拒绝含关联标识及待同步撤销均不可被快捷操作冲掉",()=>{
   const b=book(), item={...film,anilistKey:"anilist:1"};

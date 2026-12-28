@@ -81,7 +81,7 @@ export class ExperimentalRanker {
   audience() {
     const engine=this.engine;
     const book=engine.policy?.book;
-    return buildAudience(engine.store.all(),{book,kind:engine.kind,picks:engine.preferences,
+    return buildAudience(engine.store.all({feedbackOnly:true}),{book,kind:engine.kind,picks:engine.preferences,
       lookup:key=>engine.details.peek(key),
       project:(item,options)=>{
         if (!item.features || options.evidence?.length) return describe(item,options);

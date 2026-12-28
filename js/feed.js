@@ -176,8 +176,8 @@ export class FeedEngine {
       // 分类完全没有正向记录时，借用全库偏好。
       // 负向画像需要跳过记录；影谱和种子片仍只用看过、想看。
       const entries = this.baseline
-        ? this.store.all().map(e => ({ ...e, features: this.scoreFeatures(e.features) }))
-        : this.store.all();
+        ? this.store.all({feedbackOnly:true}).map(e => ({ ...e, features: this.scoreFeatures(e.features) }))
+        : this.store.all({feedbackOnly:true});
       const ranker=this.baseline ? null : this.ranker;
       if (ranker) ranker.prepare(entries);
       let taste = buildTaste(entries, { kind: this.kind });
@@ -529,7 +529,7 @@ export class FeedEngine {
       });
 
       // 成熟片库只选择高分或收藏作品作为相关推荐的种子。
-      const seeds = pickSeeds(this.store.tastingEntries().filter(e =>
+      const seeds = pickSeeds(this.store.tastingEntries({feedbackOnly:true}).filter(e =>
         (this.kind === "all" || galaxyOf(e) === this.kind) &&
         !String(e.key).startsWith("anilist:") && entryWeight(e) > 0 &&
         (taste.positive < 15 || e.rating >= 8 || e.favorite)

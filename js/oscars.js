@@ -270,7 +270,7 @@ export function mountChallenge(root,store,toast) {
       const index=editions.findIndex(e=>e.number===film.number);
       selected=index;
       focus=film.item.key;
-      store.toggle(film.item,"watched");
+      store.markWatched(film.item);
       render();
       const completed=editions[index].films.every(f=>store.get(f.item.key)?.status==="watched");
       if(completed && root.ownerDocument){

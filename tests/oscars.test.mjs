@@ -83,7 +83,7 @@ function challengeFixture(entries=[]) {
     addEventListener:(k,v)=>handlers[k]=v,
     scrollIntoView(){}
   };
-  const fake={ns:"first",all:()=>[...data.values()],get:k=>data.get(k),toggle:(item,status)=>data.set(item.key,{key:item.key,status})};
+  const fake={ns:"first",all:()=>[...data.values()],get:k=>data.get(k),markWatched:item=>data.set(item.key,{key:item.key,status:"watched"})};
   const render=mountChallenge(root,fake,()=>{});
   const click=dataset=>handlers.click({target:{closest:()=>({dataset,closest:()=>null,hasAttribute:key=>key==="data-mode" && !!dataset.mode})}});
   render();

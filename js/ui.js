@@ -3,6 +3,7 @@
 import { escapeHtml, fmtNum } from "./util.js";
 import { img } from "./tmdb.js";
 import { kindLabel } from "./kind.js";
+import { inProgress, watchState } from "./store.js";
 import { brandsOf, platformsOf } from "./brands.js";
 
 
@@ -132,6 +133,10 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       <span>不想看</span>
     </button>
+    <button class="rail-btn" data-act="watched" type="button" aria-label="看过">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4.6 4.6L19 7"/></svg>
+      <span>看过</span>
+    </button>
     <button class="rail-btn" data-act="undecided" type="button" aria-label="不知道">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.8 8a4.2 4.2 0 1 1 6.4 3.6C12.7 12.5 12 13 12 15M12 19v.1" stroke-linecap="round"/></svg>
       <span>不知道</span>
@@ -142,13 +147,16 @@ export function feedCardHtml(card, { genreName = {} } = {}) {
 
 /* ---------------- 海报墙卡片 ---------------- */
 
-export function gridCardHtml(item, { entry = null, genreName = {} } = {}) {
+export function gridCardHtml(item, { entry = null, genreName = {}, library = false } = {}) {
   const badges = [];
-  if (entry?.status === "watched") badges.push('<span class="badge badge--watched">已看</span>');
-  if (entry?.status === "wish") badges.push('<span class="badge badge--wish">想看</span>');
-  if (entry?.type === "tv" && entry?.progress?.episode > 0) {
-    badges.push(`<span class="badge badge--progress">S${entry.progress.season}E${entry.progress.episode}</span>`);
-  }
+  const active = inProgress(entry), paused = watchState(entry) === "paused";
+  if (active) {
+    const p = entry.progress;
+    const position = entry.type === "tv" ? (p.episode ? " S"+p.season+"E"+p.episode : "") : (p.minutes ? " "+p.minutes+" 分" : "");
+    badges.push(`<span class="badge badge--progress">${paused?"已暂停":"在看"}${escapeHtml(position)}</span>`);
+  } else if (entry?.status === "watched") badges.push('<span class="badge badge--watched">已看</span>');
+  else if (entry?.status === "wish") badges.push('<span class="badge badge--wish">想看</span>');
+  const quick = active ? (paused ? "恢复观看" : "暂停观看") : entry?.status === "wish" ? "开始观看" : "";
   if (entry?.rating > 0) badges.push(`<span class="badge badge--score">${entry.rating} 分</span>`);
 
   // AniList 条目的 genre id 与 TMDB 不通用，直接标「动漫」
@@ -175,6 +183,7 @@ export function gridCardHtml(item, { entry = null, genreName = {} } = {}) {
   <div class="card__body">
     <div class="card__title">${escapeHtml(item.title)}</div>
     <div class="card__meta">${meta}</div>
+    ${library && quick ? `<button class="mini-btn watch-quick" type="button" data-act="progress">${quick}</button>` : ""}
   </div>
 </article>`.trim();
 }
@@ -255,6 +264,7 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
         <button class="mini-btn" data-status="watched" data-on="${status === "watched" ? 1 : 0}" type="button">看过</button>
         <button class="mini-btn" data-status="wish" data-on="${status === "wish" ? 1 : 0}" type="button">想看</button>
         <button class="mini-btn" data-status="skipped" data-on="${status === "skipped" ? 1 : 0}" type="button">没兴趣</button>
+        <button class="mini-btn" data-favorite type="button">收藏</button>
         <button class="mini-btn" data-status="clear" type="button">清除</button>
       </div>
 
@@ -263,18 +273,18 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
         <input aria-label="我的评分" class="rating-range" type="range" min="0" max="10" step="1" value="${rating}" data-rating />
       </div></details>
 
-      ${
-        details.type === "tv"
-          ? `<div class="mylog__row">
-        <span class="mylog__label">进度</span>
-        <span style="font-size:13px;color:var(--muted-2)">看到第</span>
-        <input class="input" type="number" min="1" max="${details.seasons || 30}" value="${progress.season || 1}" data-season />
-        <span style="font-size:13px;color:var(--muted-2)">季 第</span>
-        <input class="input" type="number" min="0" max="200" value="${progress.episode || 0}" data-episode />
-        <span style="font-size:13px;color:var(--muted-2)">集（共 ${details.seasons || "?"} 季 ${details.episodes || "?"} 集）</span>
-      </div>`
-          : ""
-      }
+      <div class="mylog__row">
+        <span class="mylog__label" data-watch-label>进度</span>
+        <button class="mini-btn" type="button" data-watch>开始观看</button>
+        <button class="mini-btn" type="button" data-complete hidden>标记完成</button>
+      </div>
+      <div class="mylog__row" data-position hidden>
+        ${details.type === "tv" ? `
+          <label>第 <input class="input" type="number" min="1" value="${progress.season || 1}" data-season /> 季</label>
+          <label>第 <input class="input" type="number" min="0" value="${progress.episode || 0}" data-episode /> 集</label>`
+          : `<label>看到第 <input class="input" type="number" min="0" value="${progress.minutes || 0}" data-minutes /> 分钟</label>`}
+        <button class="mini-btn" type="button" data-save-position>保存进度</button>
+      </div>
 
 
     </div>

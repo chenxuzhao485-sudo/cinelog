@@ -725,6 +725,8 @@ main:has(.view--feed:not([hidden])) { padding: 0; max-width: none; }
 .rating-range { accent-color: #fff; width: 150px; }
 .rating-num { font-size: 14px; font-weight: 650; color: var(--text); min-width: 40px; font-variant-numeric: tabular-nums; }
 .mylog input[type="number"] { width: 72px; }
+#libGrid .watch-quick {width:100%;margin-top:6px;min-height:40px;color:#e2edff;background:#b8d8ff1c;border:1px solid #b8d8ff35;border-radius:12px;font-weight:600}
+#libGrid .watch-quick:hover {background:#b8d8ff30}
 
 .similar { display: grid; gap: 16px 12px; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 .mini-poster { cursor: pointer; min-width: 0; }
@@ -1474,6 +1476,10 @@ button:focus-visible, summary:focus-visible, .card:focus-visible {outline:3px so
   .grid.posters {grid-template-columns:repeat(3,minmax(0,1fr))}
   .card__meta {font-size:11px;gap:4px}
   .card__title {font-size:14px}
+}
+@media(max-width:415px){
+  .feed-card__rail .rail-btn {flex-direction:column;gap:2px;min-height:54px;font-size:12px;border-radius:17px}
+  .feed-card__rail .rail-btn svg {width:18px;height:18px}
 }
 @media(max-height:560px){
   .gate__hero {top:22vh}

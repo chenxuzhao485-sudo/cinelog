@@ -48,6 +48,38 @@ function deferred() {
   return { promise, resolve };
 }
 
+test("同步期间并行取候选，核实前不评分，核实后仍拦截拒绝项",async()=>{
+  const {engine}=setup(async()=>[]);
+  const gate=deferred(), started=deferred();
+  let selected=false;
+  engine.collect=async()=>{started.resolve();return [item(1),item(2),item(3)];};
+  engine.policy={book:{ready:false,filters:[]},select:async rows=>{
+    selected=true;
+    assert.ok(engine.policy.book.ready);
+    assert.deepEqual(rows.map(i=>i.id),[1,2]);
+    return rows.filter(i=>i.id!==1);
+  }};
+  const result=engine.fill(1,{quick:true,verified:gate.promise});
+  await started.promise;
+  assert.equal(selected,false);
+  engine.store.markWatched(item(3));
+  engine.policy.book.ready=true;
+  gate.resolve();
+  assert.deepEqual((await result).map(c=>c.item.id),[2]);
+  engine.policy.book.ready=false;
+  engine.reset();
+  assert.deepEqual(await engine.fill(1,{quick:true,verified:Promise.resolve()}),[]);
+});
+
+test("预取下一批不下载整批详情，实际曝光才请求",async()=>{
+  const calls=[];
+  const {engine}=setup(async rows=>{calls.push(rows.length);return rows.map(detail);});
+  const [first]=await engine.fill(1,{quick:true,deferDetails:true});
+  assert.deepEqual(calls,[]);
+  await engine.expose(first);
+  assert.deepEqual(calls,[1]);
+});
+
 test("三片全量 12/13/25 个关键词原序往返，旧版投影仅用于对照", () => {
   const store = new Store();
   for (const { id, keywords } of fixtures) {

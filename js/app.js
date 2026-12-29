@@ -62,19 +62,32 @@ function applyPreferences() {
   if (app.view==="feed") refreshFeed(true,{force:true});
 }
 
-async function syncBook(current=book,initial=false) {
+async function syncBook(current=book,initial=null) {
   if (!current || current!==book || current.user!==api.getUser()) return;
   const previous=current.ready;
   const before=current.rows;
   const filters=()=>JSON.stringify(current.filters.filter(r=>engine.ranker || ["exclude","excludeKnown","require","warn"].includes(r.direction))
     .map(r=>[r.key,r.direction]).sort());
   const oldFilters=filters();
-  const ok=await syncPreferences(current,api.preferenceTransport(current.user));
+  // 首次请求失败后的重试也要取回片库，防止只恢复偏好就推荐已看作品。
+  let snapshot=initial;
+  if (!previous && !initial) {
+    if (current.syncing) return;
+    snapshot=api.takeStartup().then(data=>{
+      if (current!==book || current.user!==api.getUser()) throw Error("账号已切换");
+      applyingRemote=true;
+      try { if (data.state) store.merge(data.state); } finally { applyingRemote=false; }
+      return data;
+    });
+    snapshot.catch(()=>{});
+  }
+  const ok=await syncPreferences(current,api.preferenceTransport(current.user,snapshot));
   if (current!==book || current.user!==api.getUser()) return;
   const status=qs("#intentSync");
   if (status) status.textContent=current.status;
   if (current.conflicts?.size) toast(current.status);
   if (initial) return;
+  if (!ok && !previous) return showFeedEmpty();
   if (previous!==ok || oldFilters!==filters()) applyPreferences();
   else if (Object.values(current.rows).some(r=>before[r.key]?.opId!==r.opId)) {
     reconcileFeed();
@@ -210,7 +223,8 @@ async function startShared() {
     }
   } catch { /* 存储禁用时不参加实验 */ }
   current.onEdit=debounce(()=>syncBook(current),650);
-  const ready=syncBook(current,true);
+  const snapshot=api.takeStartup();
+  const ready=syncBook(current,snapshot);
   // 公共分类和账号同步并行。个人过滤仍等偏好核实后执行。
   const genresReady = loadGenres();
   qs("#feedTrack").textContent="正在核对观影偏好…";
@@ -219,12 +233,13 @@ async function startShared() {
   updateRoleBadge();
   if (location.hash === "#/challenge") setView("challenge");
 
-  // 先用本地缓存立刻渲染，云端数据在后台拉，不挡首屏
+  // 冷启动与偏好核实共享一次读取，先合并本机片库，再显示卡片。
   const syncing = (async () => {
     setSyncState("busy");
     updateRoleBadge();
     try {
-      const remote = await api.pull();
+      const remote = (await snapshot).state;
+      if (current!==book || current.user!==api.getUser()) return;
       updateRoleBadge();
       if (remote) {
         applyingRemote = true;
@@ -253,14 +268,19 @@ async function startShared() {
     await syncing;
     if (!api.getToken()) return;
   }
-  if (!store.all().length && !preferences(user)) {
+  // 老用户无可用缓存时，主路候选可与同步并行。准入、打分和展示仍须等云端核实。
+  const canPrepare = !trial && store.all().length && app.view==="feed" && !app.feed.loading &&
+    ![...(readFeedCache() || []), ...readPendingCache().flat()].some(c =>
+      c?.item?.key && !inLibrary(c.item.key) && !seenRecently(c.item.key));
+  const prepared = canPrepare ? refreshFeed(true,{verified:ready}) : null;
+  if (!store.all().length && !preferences(user) && (await snapshot.catch(()=>null))) {
     engine.preferences = await choose(user) || [];
     clearFeedCache();
   }
   await ready;
   if (trial) await trial;
   if (book!==current || !api.getToken()) return;
-  await bootData(genresReady);
+  await bootData(genresReady,prepared);
   syncing.catch(() => {});
 
   // 后台补国家字段（影谱/片库判断动漫要用），不阻塞首屏
@@ -300,14 +320,14 @@ function loadGenres() {
     .catch((err) => toast(err.message || "加载分类失败", "err"));
 }
 
-async function bootData(genresReady) {
+async function bootData(genresReady,prepared) {
   genresReady.then(()=>{if(location.hash==="#/taste" && app.view!=="taste")setView("taste");});
 
   // 上次刷到的那一批：直接沿用，不要一进来就换成新的一批
-  const hadCache = !engine.ranker && paintCachedFeed();
+  const hadCache = !prepared && !engine.ranker && paintCachedFeed();
 
   // 搜索页改成打开时再加载，启动时少发两个请求
-  await Promise.all([hadCache ? Promise.resolve() : refreshFeed(true), renderLibrary(), genresReady]);
+  await Promise.all([prepared || (hadCache ? Promise.resolve() : refreshFeed(true)), renderLibrary(), genresReady]);
 
   // 用缓存起头时，滑到底再继续要下一批
   if (hadCache) {
@@ -412,6 +432,8 @@ function watchCards(track) {
       engine.remember([{item:{key}}]);
       el.dataset.exposed = "1";
       exposureObserver.unobserve(el);
+      // 真正开始刷动才预取一批。首页停留、省流模式均不增加请求。
+      if (el.previousElementSibling && !app.feed.pending.length) prefetchFeed();
     }
   }, {root:qs("#feedScroller"),threshold:0.55});
   for (const el of qsa(".feed-card:not([data-exposed])",track)) exposureObserver.observe(el);
@@ -566,8 +588,8 @@ function setView(name) {
 
 let feedGen = 0;
 
-async function refreshFeed(initial = false, { force = false } = {}) {
-  if (!book?.ready) return showFeedEmpty();
+async function refreshFeed(initial = false, { force = false, verified = null } = {}) {
+  if (!book?.ready && !verified) return showFeedEmpty();
   if (app.feed.loading && !force) return;
   if (initial) app.feed.exhausted = false;
   if (app.feed.exhausted && !initial) return;
@@ -603,7 +625,9 @@ async function refreshFeed(initial = false, { force = false } = {}) {
   }
 
   try {
-    const batch = await engine.fill(8, { quick: true });
+    const batch = await engine.fill(8, { quick: true, verified });
+    if (gen !== feedGen) return;
+    if (!book?.ready) return showFeedEmpty();
     let cards = freshCards(batch);
     if (batch.length && !cards.length && gen === feedGen && !engine.busy) {
       cards = freshCards(await engine.fill(8, {quick:true}));
@@ -640,9 +664,9 @@ async function refreshFeed(initial = false, { force = false } = {}) {
       const scrollerEl = qs("#feedScroller");
       if (scrollerEl) scrollerEl.scrollTop = 0;
     }
-    prefetchFeed();
     updateFeedHint();
   } catch (err) {
+    if (gen !== feedGen) return;
     track.querySelector(".feed-loading")?.remove();
     if (initial) track.innerHTML = "";
     app.feed.exhausted = true;
@@ -653,8 +677,10 @@ async function refreshFeed(initial = false, { force = false } = {}) {
     }
     toast(err.message || "找片失败", "err");
   } finally {
-    app.feed.loading = false;
-    if (!app.feed.exhausted) observeSentinel();
+    if (gen === feedGen) {
+      app.feed.loading = false;
+      if (!app.feed.exhausted && book?.ready) observeSentinel();
+    }
   }
 }
 
@@ -767,7 +793,13 @@ function observeSentinel() {
 }
 
 /** 取下一批：优先用预取的，没有再走网络 */
-function consumeFeed() {
+async function consumeFeed() {
+  if (app.feed.loading || !book?.ready) return;
+  if (prefetching && !app.feed.pending.length) {
+    const generation = feedGen, count = app.feed.cards.length;
+    await prefetching;
+    if (generation !== feedGen || count !== app.feed.cards.length || app.feed.loading || !book?.ready) return;
+  }
   while (app.feed.pending.length) {
     const next = freshCards(app.feed.pending.shift());
     if (!next.length) continue;
@@ -779,18 +811,17 @@ function consumeFeed() {
 }
 
 /** 后台预取：队列目标量按网络和滑动速度自适应 */
-let prefetching = false;
+let prefetching = null;
 
 function prefetchFeed() {
-  if (prefetching) return;
+  if (prefetching || !book?.ready || app.view!=="feed") return;
   if (app.feed.loading || app.feed.exhausted) return;
   const target = prefetchTarget();
   if (target === 0) return;
   if ((app.feed.pending?.length || 0) >= target) return;
-  prefetching = true;
   const generation = feedGen;
-  engine
-    .fill(8, { quick: true })
+  prefetching = engine
+    .fill(8, { quick: true, deferDetails:true })
     .then((cards) => {
       if (generation !== feedGen) return;
       cards = freshCards(cards);
@@ -800,7 +831,7 @@ function prefetchFeed() {
     })
     .catch(() => {})
     .finally(() => {
-      prefetching = false;
+      prefetching = null;
     });
 }
 
@@ -882,7 +913,7 @@ function scrollNext(el) {
     const offset = next.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
     animateScroll(box, offset, 280);
   } else if (app.view === "feed") {
-    refreshFeed(false);
+    consumeFeed();
   }
 }
 

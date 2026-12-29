@@ -101,7 +101,7 @@ async function call(payload, { retryAuth = true } = {}) {
 
   if (!res.ok || json?.ok === false) {
     const auth = res.status === 401;
-    if (auth) clearToken();
+    if (auth && (!payload.token || payload.token === getToken())) clearToken();
     const err = new ApiError(json?.error || `服务器返回 HTTP ${res.status}`, { status: res.status, auth });
     if (auth && retryAuth) err.needsLogin = true;
     throw err;
@@ -182,7 +182,30 @@ export async function register(user, password, invite = "") {
   return json;
 }
 
-/** 拉取共享片库 */
+// 页面解析期间就开始读取，片库和偏好共用这一份按账号核实的快照。
+let startup, started = false;
+export function warmStartup() {
+  const token = getToken(), user = getUser();
+  if (started || !token || !user) return;
+  started = true;
+  const task = call({action:"pull",token,includePreferences:true});
+  task.catch(()=>{}); // 主模块尚未加载，稍后由 takeStartup 处理失败。
+  startup = {token,user,task};
+}
+
+export async function takeStartup() {
+  warmStartup();
+  const token = getToken(), user = getUser();
+  const pending = startup;
+  startup = null;
+  if (!token || !user) throw new ApiError("还没登录", {auth:true});
+  const json = await (pending?.token === token && pending.user === user
+    ? pending.task : call({action:"pull",token,includePreferences:true}));
+  if (user!==getUser() || token!==getToken() || (json.user && json.user!==user)) throw new ApiError("账号已切换");
+  setMe(json);
+  return json;
+}
+
 export async function pull() {
   const token = getToken();
   if (!token) throw new ApiError("还没登录", { auth: true });
@@ -199,14 +222,19 @@ export async function push(state) {
   return json.state || null;
 }
 
-export function preferenceTransport(user) {
+export function preferenceTransport(user, initial) {
   const send = (action, data={}) => {
     const token=getToken();
     if (!token || getUser()!==user) throw new ApiError("账号已切换");
     return call({action,token,...data});
   };
   return {
-    pull:()=>send("pullPreferences"),
+    async pull() {
+      const snapshot = await initial;
+      // 兼容尚未支持合并读取的云函数。空值或损坏的数据仍需通过原校验。
+      if (snapshot && "preferences" in snapshot) return {user:snapshot.user,records:snapshot.preferences?.records};
+      return send("pullPreferences");
+    },
     push:(device,changes)=>send("pushPreferences",{device,changes}),
   };
 }

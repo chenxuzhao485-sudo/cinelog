@@ -96,10 +96,12 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   process.env={...oldEnv,GIST_ID:"test",GH_TOKEN:"test",SESSION_SECRET:crypto.randomUUID(),ACCOUNTS:"alice:local,bobby:local"};
   t.after(()=>{process.env=oldEnv;});
   const requests=[];
-  let cancelled=0,failWrite=false;
+  let cancelled=0,failWrite=false,etag="",unavailable=false;
   t.mock.method(globalThis,"fetch",async(url,init)=>{
     requests.push(init.method || "GET");
     assert.equal(url,"https://api.github.com/gists/test");
+    if(unavailable)return Response.json({},{status:503});
+    if(etag && init.headers["If-None-Match"]===etag)return new Response(null,{status:304});
     if(init.method==="PATCH"){
       if(failWrite)return Response.json({message:"write refused"},{status:403});
       const patch=JSON.parse(init.body).files;
@@ -111,11 +113,12 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
         return response;
       }
     }
-    return Response.json({files});
+    return Response.json({files},{headers:{etag}});
   });
   const {main}=require("../functions/cinelog/index.js");
   const request=async body=>JSON.parse((await main(body)).body);
   assert.equal((await main({action:"pullPreferences"})).statusCode,401);
+  assert.equal((await main({action:"pull",includePreferences:true})).statusCode,401);
   const login=user=>request({action:"login",user,password:"local"});
   const alice=await login("alice"),bob=await login("bobby");
   const a=new Preferences("alice");
@@ -125,6 +128,19 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
   assert.equal(result.records["movie:1"].direction,"reject");
   assert.deepEqual((await request({action:"pullPreferences",token:bob.token})).records,{});
   assert.equal(files["cinelog-state.json"].content,"{}");
+  await t.test("首次加载合并为一次读取，304 按本人隔离，核验失败不复用旧排除",async()=>{
+    const first={action:"pull",includePreferences:true,token:alice.token,user:"bobby"};
+    requests.length=0;
+    etag='"one"';
+    assert.equal((await request(first)).preferences.records["movie:1"].direction,"reject");
+    assert.deepEqual(requests,["GET"]);
+    assert.deepEqual((await request({...first,token:bob.token})).preferences.records,{});
+    assert.deepEqual(requests,["GET","GET"]);
+    unavailable=true;
+    assert.equal((await main(first)).statusCode,503);
+    unavailable=false;
+    etag="";
+  });
   requests.length=0;
   const created=await request({action:"register",user:"regtest",password:crypto.randomUUID()});
   assert.equal(created.created,true);
@@ -157,6 +173,7 @@ test("真实云函数路由要求登录，操作对象只取自已登录账号",
     assert.match((await request(sync)).error,/write refused/);
     failWrite=false;
   files["cinelog-state.json"].content="{}";
+  assert.equal((await main({action:"pull",includePreferences:true,token:created.token})).statusCode,403);
   assert.equal((await main({action:"pullPreferences",token:created.token})).statusCode,403);
 });
 test("偏好提交不能把缺少本次操作的服务端快照当作成功回执",async()=>{

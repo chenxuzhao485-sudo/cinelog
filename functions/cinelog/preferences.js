@@ -94,7 +94,7 @@ function createPreferenceService({read,patch,readContent=content}) {
     return {records:after.records};
   }
   return {
-    pull:async user=>({records:(await snapshot(user)).records}),
+    pull:async (user,gist)=>({records:(await snapshot(user,undefined,gist)).records}),
     push:(...args)=>serialized(()=>push(...args)),
     clear:user=>serialized(async()=>{
       const {names}=await snapshot(user);

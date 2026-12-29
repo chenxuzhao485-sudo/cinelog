@@ -12,6 +12,8 @@
 
 ## 同步与限制
 
+4.0.4 启动时使用带 `includePreferences: true` 的 `pull`，同一份 Gist 快照返回本人片库及偏好。只在服务端确认未修改时复用缓存。旧云函数未返回偏好字段时，客户端沿用独立偏好请求。后续同步和写入协议保持不变。
+
 - `js/preference-sync.js`、`js/api.js` 使用独立的 pullPreferences、pushPreferences。按账号保存本机 device、confirmed 与 pending。未确认云端偏好时暂停个性化推荐，主动搜索和片库仍可使用。离线保留队列，恢复网络、返回页面或手动同步时重试。
 - `functions/cinelog/index.js`、`functions/cinelog/preferences.js` 和 `functions/cinelog/preference-tags.json` 在服务端验证账号和标签。单独 PATCH 同一 Gist 内该账号该设备的文件，旧版继续只写 cinelog-state.json。每批最多 50 项。正常拉取读一次 Gist，写入需读最新、PATCH、回读核实，账号核验和截断文件可能额外读取。
 - 每项带 baseRevision、baseOpId、opId、服务端 revision 和时间。删除保留墓碑。不同项独立合并，同版本优先更严格的排除，平级用操作 ID 决定顺序。陈旧的解除不会覆盖更新后的排除。同一设备写入使用浏览器锁（可用时）和服务端进程队列。Gist 没有跨实例事务保证，不承诺实时同步或所有故障下零丢失。设备文件和墓碑会增长。缺失或截断的文件清单无法完整核对时暂停推荐。

@@ -90,6 +90,11 @@ export class FeedEngine {
     this.relax = 0; // 换一批 / 切范围时回到严格模式
   }
 
+  // 候选请求发出后，跨设备同步可能新增了已看记录或删除记录。
+  inLibrary(key) {
+    return this.store.has(key) || Boolean(this.store.state?.removed?.[key]);
+  }
+
   /** 把已经展示过的 key 记进 shown，后续批次不会重复 */
   markShown(keys) {
     for (const key of keys || []) if (key) this.shown.add(key);
@@ -153,6 +158,7 @@ export class FeedEngine {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const cards = await this.fillOnce(limit, opts);
       if (cards.length) return cards;
+      if (opts.verified && !this.policy?.book.ready) break;
       // 放宽原曝光规则无法补出缺失的语义资料，避免连续请求四批。
       if (this.policy?.book.filters.some(r=>["exclude","excludeKnown","require"].includes(r.direction))) break;
       if (this.busy) break; // 又被另一路占用了，交给上层重试
@@ -162,7 +168,7 @@ export class FeedEngine {
   }
 
   /** quick=true：跳过详情，用类型特征直接打分，先把卡片秒出来 */
-  async fillOnce(limit = 6, { quick = false } = {}) {
+  async fillOnce(limit = 6, { quick = false, verified = null, deferDetails = false } = {}) {
     // 上一次若因请求悬挂没结束，超过 20 秒就强制解锁，否则会永远刷不出东西
     if (this.busy) {
       if (Date.now() - (this.busyAt || 0) < 20000) return [];
@@ -211,13 +217,15 @@ export class FeedEngine {
       const [rawCandidates, genreData, exploreCards] = await Promise.all([
         this.collect(taste),
         genres,
-        genres.then(g => this.buildExploreCards(taste, g, limit)),
+        genres.then(g => this.buildExploreCards(taste, g, limit, verified)),
+        verified,
       ]);
+      if (verified && !this.policy?.book.ready) return [];
       const genreIds = genreData || { movie: [], tv: [] };
       const genreName = Object.fromEntries([...genreIds.movie, ...genreIds.tv].map((g) => [g.id, g.name]));
       const names = buildNamesIndex(entries, genreName);
 
-      const unseen = rawCandidates.filter(item => !seenRecently(item.key));
+      const unseen = rawCandidates.filter(item => !seenRecently(item.key) && (!verified || !this.inLibrary(item.key)));
       const candidates = this.policy ? await this.policy.select(unseen,this.details,limit) : unseen;
       const audience=ranker?.audience();
       if (ranker) {
@@ -276,7 +284,9 @@ export class FeedEngine {
           }));
         }
         // 沿用原主路预取预算。探索位只在实际进入视野、打开详情或标记时补。
-        this.hydrateCards(quickPicked);
+        if (deferDetails) {
+          for (const card of quickPicked) card.restored = true;
+        } else this.hydrateCards(quickPicked);
         return merged;
       }
 
@@ -353,7 +363,7 @@ export class FeedEngine {
   }
 
   /** 探索位：挑几个你几乎没看过的类型，按质量+新鲜度挑片 */
-  async buildExploreCards(taste, g, limit) {
+  async buildExploreCards(taste, g, limit, verified) {
     if (!taste?.samples) return [];
     if (!this.allGenres.length) {
       if (g) this.allGenres = [...(g.movie || []), ...(g.tv || [])];
@@ -393,10 +403,14 @@ export class FeedEngine {
       [],
     );
 
+    if (verified) {
+      await verified;
+      if (!this.policy?.book.ready) return [];
+    }
     const pool = dedupe(
       discovered.filter((item) => {
         if (!item || !item.key) return false;
-        if (exclude.has(item.key)) return false;
+        if (exclude.has(item.key) || (verified && this.inLibrary(item.key))) return false;
         if ((item.votes || 0) < 50) return false;
         if ((item.vote || 0) < 6.3) return false; // 探索位也别推烂片
         if (seenRecently(item.key)) return false;

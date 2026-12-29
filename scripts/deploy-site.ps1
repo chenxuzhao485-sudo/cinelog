@@ -48,6 +48,11 @@ try {
   New-Item -ItemType Directory -Path $minOut -Force | Out-Null
   $null = & npx --yes esbuild "$assetDir\js\*.js" --minify --format=esm --charset=utf8 --outdir=$minOut --log-level=error
   if ($LASTEXITCODE -ne 0) { throw "JS 压缩失败" }
+  # 主界面合并静态依赖；保留共享的启动请求、灰度排序、影谱和闯关入口。
+  $null = & npx --yes esbuild "$assetDir\js\api.js" --bundle --minify --format=esm --charset=utf8 --outfile="$minOut\api.js" --log-level=error
+  if ($LASTEXITCODE -ne 0) { throw "启动脚本打包失败" }
+  $null = & npx --yes esbuild "$assetDir\js\app.js" --bundle --minify --format=esm --charset=utf8 --external:./api.js --external:./ranking.js --external:./taste-graph.js --external:./oscars.js --outfile="$minOut\app.js" --log-level=error
+  if ($LASTEXITCODE -ne 0) { throw "主界面打包失败" }
   $null = & npx --yes esbuild "$assetDir\styles.css" --minify --charset=utf8 --outfile="$minOut\styles.css" --log-level=error
   if (Test-Path (Join-Path $minOut "styles.css")) {
     Copy-Item (Join-Path $minOut "*.css") $assetDir -Force
@@ -74,6 +79,8 @@ if (Test-Path $iconSrc) {
 $html = [IO.File]::ReadAllText((Join-Path $repo "index.html"), [Text.Encoding]::UTF8)
 $html = $html.Replace('href="./styles.css"', "href=`"./assets/$Version/styles.css`"")
 $html = $html.Replace('src="./js/app.js"', "src=`"./assets/$Version/js/app.js`"")
+$html = $html.Replace('href="./js/app.js"', "href=`"./assets/$Version/js/app.js`"")
+$html = $html.Replace('from "./js/api.js"', "from `"./assets/$Version/js/api.js`"")
 $html = $html.Replace(
   "</head>",
   "  <script>window.__CINELOG_VERSION__ = `"$Version`";</script>`r`n</head>"

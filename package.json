@@ -1,6 +1,6 @@
 {
   "name": "cinelog",
-  "version": "4.0.3",
+  "version": "4.0.4",
   "private": true,
   "type": "module",
   "description": "刷片式电影推荐 · 零服务器、零构建、零费用",

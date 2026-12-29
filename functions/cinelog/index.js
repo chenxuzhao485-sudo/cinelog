@@ -181,8 +181,14 @@ function ghHeaders() {
   };
 }
 
-async function ghFetch(path, init = {}, { statusOnly = false } = {}) {
-  const res = await fetch(`${GH_API}${path}`, { ...init, headers: ghHeaders(), signal: AbortSignal.timeout(12000) });
+// 启动读取每次向 GitHub 核实版本，只有 304 才能复用同一 Gist 的原始快照。
+let startupCache;
+async function ghFetch(path, init = {}, { statusOnly = false, revalidate = false } = {}) {
+  const previous = revalidate && startupCache?.path === path ? startupCache : null;
+  const headers = ghHeaders();
+  if (previous) headers["If-None-Match"] = previous.etag;
+  const res = await fetch(`${GH_API}${path}`, { ...init, headers, signal: AbortSignal.timeout(12000) });
+  if (res.status === 304 && previous) return previous.json;
   // 片库 PATCH 收到 200 即已写入，无需再下载所有用户的文件。偏好写入仍需完整回执。
   if (statusOnly && res.status === 200) {
     await res.body?.cancel().catch(() => {});
@@ -199,6 +205,10 @@ async function ghFetch(path, init = {}, { statusOnly = false } = {}) {
     const err = new Error(json?.message || `GitHub ${res.status}`);
     err.status = res.status;
     throw err;
+  }
+  if (revalidate && json?.files && !json.truncated) {
+    const etag = res.headers.get("etag");
+    startupCache = etag ? {path,etag,json} : null;
   }
   return json;
 }
@@ -804,10 +814,22 @@ async function handleRegister(body) {
   return send(200, { ok: true, token: signToken(uid, exp), exp, user: uid, created: true, role: regRole, quota: regQuota });
 }
 
-async function handlePull(token) {
+async function handlePull(token, includePreferences = false) {
   const auth = verifyToken(token);
   if (!auth.ok) return fail(401, "登录已过期，请重新登录");
-  const db = await readDb();
+  let db, preferences;
+  if (includePreferences) {
+    try {
+      if (!cachedGistId) throw Error("未初始化");
+      const gist = await ghFetch("/gists/" + cachedGistId, {}, {revalidate:true});
+      if (!gist?.files || gist.truncated) throw Error("快照不完整");
+      db = await readDb(gist);
+      if (!loadAccounts()[auth.user] && !db.accounts[auth.user]) return fail(403,"账号已注销");
+      preferences = await preferenceService.pull(auth.user, gist);
+    } catch {
+      return fail(503,"片库与偏好同步未完成，请稍后重试");
+    }
+  } else db = await readDb();
   // 带上角色和配额：刷新页面后前端只有 token，不重新登录也得知道自己是管理员
   const role = roleOfUser(auth.user, db);
   return send(200, {
@@ -815,6 +837,7 @@ async function handlePull(token) {
     user: auth.user,
     role,
     quota: quotaOf(auth.user, db, role),
+    ...(preferences ? {preferences} : {}),
     state: db.users[auth.user] || emptySlice(),
   });
 }
@@ -891,7 +914,7 @@ exports.main = async (event) => {
       case "register":
         return await handleRegister(body);
       case "pull":
-        return await handlePull(token);
+        return await handlePull(token,body.includePreferences === true);
       case "pullPreferences":
       case "pushPreferences": {
         const auth=verifyToken(token);

@@ -1,6 +1,6 @@
 /* 主逻辑：路由、刷片、片库、搜索、详情、设置、云同步 */
 
-import { featuresOf, store, inProgress, watchState } from "./store.js";
+import { featuresOf, store, inProgress, watchState, localDay, viewingDay } from "./store.js";
 import { Tmdb, img } from "./tmdb.js";
 import { FeedEngine } from "./feed.js";
 import * as api from "./api.js";
@@ -167,7 +167,7 @@ const app = {
     totalPages: 0,
     items: [],
   },
-  library: { tab: "overview", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
+  library: { tab: "overview", layout:"grid", type: "", genre: "", sort: "recent", q: "", page: 1, sig: "" },
   person: { id: 0, from: "feed" },
   syncTimer: 0,
   taste: { graph: null, genreName: {}, backfilling: false, attempted: new Set() },
@@ -985,6 +985,25 @@ function visibleLibraryEntries(entries) {
   return list.sort(by[sort] || by.recent);
 }
 
+let timeline, loadingTimeline, focusFilm;
+function showTimeline(host, entries) {
+  if (timeline) {
+    timeline.update(entries, focusFilm);
+    focusFilm = null;
+    return;
+  }
+  if (loadingTimeline) return;
+  host.textContent = "正在整理观影时间线…";
+  loadingTimeline = import("./timeline.js").then(({createTimeline}) => {
+    timeline = createTimeline(host, viewingDay, path => img.poster(path, "w185"), openDetail);
+    renderLibrary();
+  }).catch(() => {
+    app.library.layout = "grid";
+    renderLibrary();
+    toast("时间线加载失败，请重试");
+  }).finally(() => { loadingTimeline = null; });
+}
+
 function renderLibrary() {
   const entries=distinctEntries(libraryEntries());
   qs('#libSeg [data-lib="records"]').hidden = !entries.some(e=>e.status==="record" && !inProgress(e)) && app.library.tab!=="records";
@@ -996,6 +1015,23 @@ function renderLibrary() {
   const grid = qs("#libGrid");
   const empty = qs("#libEmpty");
   qs("#libPager").hidden = true;
+  const watched = app.library.tab === "watched";
+  const useTimeline = watched && app.library.layout === "timeline";
+  const host = qs("#watchTimeline");
+  qs("#watchLayout").hidden = !watched;
+  qs("#watchTotal").textContent = `看过 ${list.length} 部`;
+  for (const button of qsa("#watchLayout [data-layout]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.layout === app.library.layout));
+  }
+  (qs("#libSort").closest(".xselect-wrap") || qs("#libSort")).hidden = useTimeline;
+  grid.hidden = useTimeline;
+  host.hidden = !useTimeline || !list.length;
+  if (!host.hidden) {
+    empty.hidden = true;
+    grid.replaceChildren();
+    showTimeline(host, list);
+    return;
+  }
   grid.classList.toggle("shelves", app.library.tab === "overview");
   if (list.length && app.library.tab === "overview") {
     empty.hidden = true;
@@ -1464,6 +1500,14 @@ function wireDetail(details) {
     const entry = store.get(details.key);
     const status = entry?.status || "";
     const decision=book?.intent(details.key)?.direction;
+    qs(".viewing-day",box).hidden = status !== "watched";
+    if (status === "watched") {
+      const date = qs("[data-viewed-on]",box);
+      date.max = localDay();
+      date.value = viewingDay(entry);
+      qs("[data-added-on]",box).textContent = entry.viewedOn ? "" : "默认用入库日";
+      qs("[data-reset-day]",box).hidden = !entry.viewedOn;
+    }
     for (const btn of qsa("[data-status]", box)) {
       if (btn.dataset.status === "clear") {
         btn.hidden = (!status || status==="record" || status==="watched") && !decision;
@@ -1492,6 +1536,14 @@ function wireDetail(details) {
   };
 
   refreshEntry();
+  const changeDay = value => {
+    if (app.view === "library" && !qs("#watchTimeline").hidden) focusFilm = details.key;
+    if (!store.setViewingDay(details.key, value)) toast("请选择不晚于今天的有效日期");
+    focusFilm = null;
+    refreshEntry();
+  };
+  qs("[data-viewed-on]",box).onchange = e => changeDay(e.target.value || null);
+  qs("[data-reset-day]",box).onclick = () => changeDay(null);
   box.addEventListener("click", (event) => {
     const statusBtn = event.target.closest("[data-status]");
     if (statusBtn) {
@@ -2607,6 +2659,12 @@ function bindEvents() {
   // 片库
   // 原生下拉在深色页里太方正，换成玻璃浮层
   enhanceSelects("#libType, #libGenre, #libSort");
+  for (const button of qsa("#watchLayout [data-layout]")) {
+    button.onclick = () => {
+      app.library.layout = button.dataset.layout;
+      renderLibrary();
+    };
+  }
 
   for (const seg of qsa("#libSeg .seg")) {
     seg.addEventListener("click", () => {

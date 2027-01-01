@@ -268,6 +268,11 @@ export function detailHtml(details, entry, { genreName = {} } = {}) {
         <button class="mini-btn" data-status="clear" type="button">清除</button>
       </div>
 
+      <div class="mylog__row viewing-day" hidden>
+        <label>观影日期 <input type="date" data-viewed-on min="0001-01-01" /></label>
+        <span data-added-on></span>
+        <button type="button" class="mini-btn" data-reset-day>恢复入库日</button>
+      </div>
       <details class="rating-fold"><summary>我的评分 · <span class="rating-num" data-rating-num>${rating > 0 ? `${rating} 分` : "未评"}</span></summary>
       <div class="mylog__row">
         <input aria-label="我的评分" class="rating-range" type="range" min="0" max="10" step="1" value="${rating}" data-rating />

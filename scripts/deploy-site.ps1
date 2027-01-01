@@ -51,7 +51,7 @@ try {
   # 主界面合并静态依赖；保留共享的启动请求、灰度排序、影谱和闯关入口。
   $null = & npx --yes esbuild "$assetDir\js\api.js" --bundle --minify --format=esm --charset=utf8 --outfile="$minOut\api.js" --log-level=error
   if ($LASTEXITCODE -ne 0) { throw "启动脚本打包失败" }
-  $null = & npx --yes esbuild "$assetDir\js\app.js" --bundle --minify --format=esm --charset=utf8 --external:./api.js --external:./ranking.js --external:./taste-graph.js --external:./oscars.js --outfile="$minOut\app.js" --log-level=error
+  $null = & npx --yes esbuild "$assetDir\js\app.js" --bundle --minify --format=esm --charset=utf8 --external:./api.js --external:./ranking.js --external:./taste-graph.js --external:./oscars.js --external:./timeline.js --outfile="$minOut\app.js" --log-level=error
   if ($LASTEXITCODE -ne 0) { throw "主界面打包失败" }
   $null = & npx --yes esbuild "$assetDir\styles.css" --minify --charset=utf8 --outfile="$minOut\styles.css" --log-level=error
   if (Test-Path (Join-Path $minOut "styles.css")) {

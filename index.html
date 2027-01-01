@@ -215,6 +215,14 @@
       </div>
     </div>
 
+    <div id="watchLayout" hidden>
+      <span id="watchTotal"></span>
+      <div class="segmented" role="group" aria-label="看过的展示方式">
+        <button class="seg" data-layout="grid" aria-pressed="true">网格</button>
+        <button class="seg" data-layout="timeline" aria-pressed="false">时间线</button>
+      </div>
+    </div>
+    <section id="watchTimeline" aria-label="观影时间线" hidden></section>
     <div class="grid posters" id="libGrid"></div>
     <nav class="pager" id="libPager" aria-label="片库翻页" hidden></nav>
     <div class="empty" id="libEmpty" hidden>

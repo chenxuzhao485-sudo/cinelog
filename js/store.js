@@ -11,6 +11,23 @@ const VERSION = 2;
 
 export const STATUS = { watched: "watched", wish: "wish", skipped: "skipped", record: "record" };
 
+// A manual viewing date is a calendar day, not an instant or a ranking signal.
+export function localDay(time = Date.now()) {
+  const d = new Date(time);
+  if (!Number.isFinite(d.getTime())) return "";
+  return [String(d.getFullYear()).padStart(4, "0"), ...[d.getMonth()+1, d.getDate()].map(n => String(n).padStart(2, "0"))].join("-");
+}
+
+function validDay(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
+  const d = new Date(value + "T00:00:00Z");
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+export function viewingDay(entry) {
+  return entry.viewedOn || localDay(entry.addedAt);
+}
+
 export function watchState(entry) {
   const p = entry?.progress;
   return p?.state || (entry?.type === "tv" && p?.episode > 0 ? "watching" : "");
@@ -301,6 +318,14 @@ export class Store {
     return entry;
   }
 
+  setViewingDay(key, value) {
+    const entry = this.get(key);
+    if (entry?.status !== STATUS.watched) return false;
+    if (value !== null && (!validDay(value) || value > localDay())) return false;
+    if ((entry.viewedOn ?? null) !== value) this.update(key, {viewedOn:value});
+    return true;
+  }
+
   update(key, patch) {
     const entry = this.get(key);
     if (!entry) return null;
@@ -503,6 +528,7 @@ function normalizeState(raw) {
       ...(entry.watchOnly === true && status === STATUS.watched ? {watchOnly:true} : {}),
       features: entry.features && typeof entry.features === "object" ? entry.features : null,
       addedAt: Number(entry.addedAt) || Date.now(),
+      ...(validDay(entry.viewedOn) ? {viewedOn:entry.viewedOn} : {}),
       watchedAt: Number(entry.watchedAt) || 0,
       updatedAt: Number(entry.updatedAt) || 0,
     };
